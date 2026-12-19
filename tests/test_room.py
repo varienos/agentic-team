@@ -1,0 +1,231 @@
+import json
+import multiprocessing
+import subprocess
+
+import pytest
+
+from agentic_team.protocol import ProtocolError
+from agentic_team.room import Room
+
+
+@pytest.fixture
+def room(tmp_path):
+    return Room.create(tmp_path, "codex", "Design a queue")
+
+
+def _parallel(room, target, members):
+    ctx = multiprocessing.get_context("spawn")
+    gate = ctx.Barrier(len(members), timeout=10)
+    jobs = [ctx.Process(target=target, args=(room, gate, name)) for name in members]
+    for job in jobs:
+        job.start()
+    try:
+        for job in jobs:
+            job.join(timeout=15)
+            assert job.exitcode == 0
+    finally:
+        for job in jobs:
+            if job.is_alive():
+                job.terminate()
+                job.join()
+
+
+def _participate(room, gate, name):
+    gate.wait()
+    if name != "codex":
+        room.join(name)
+    gate.wait()
+    if name == "codex":
+        room.control(name, "go")
+    gate.wait()
+    room.post(name, "proposal", name)
+    gate.wait()
+    for i in range(5):
+        room.post(name, "progress", f"{name}-{i}")
+
+
+def test_parallel_join_and_send(room):
+    members = ["codex", "claude", "gemini", "other"]
+    _parallel(room, _participate, members)
+    with room.transaction() as r:
+        assert set(r.members) == set(members)
+        assert r.phase == "discuss"
+        assert len(r.messages) == len({m["id"] for m in r.messages}) == 24
+        progress = {m["content"] for m in r.messages if m["type"] == "progress"}
+        assert progress == {f"{name}-{i}" for name in members for i in range(5)}
+
+
+def _join_or_go(room, gate, name):
+    gate.wait()
+    if name == "codex":
+        room.control(name, "go")
+    else:
+        try:
+            room.join(name)
+        except ProtocolError:
+            assert room.status()["phase"] == "think"
+
+
+def test_join_racing_go_freezes_one_consistent_roster(room):
+    room.join("claude")
+    _parallel(room, _join_or_go, ["codex", "gemini"])
+    state = room.status()
+    assert state["phase"] == "think"
+    assert state["members"] in (["codex", "claude"], ["codex", "claude", "gemini"])
+    assert (room.path / "workspace/gemini").exists() == ("gemini" in state["members"])
+    with pytest.raises(ProtocolError):
+        room.join("late")
+
+
+def test_countdown_restarts_only_for_new_member(room, monkeypatch):
+    now = 100
+    monkeypatch.setattr("agentic_team.room.time.time", lambda: now)
+    assert room.status()["starts_at"] is None
+    room.join("claude")
+    assert room.status()["starts_at"] == 160
+    now = 159
+    room.join("gemini")
+    now = 218
+    with pytest.raises(ProtocolError):
+        room.join("claude")
+    assert room.status()["starts_at"] == 219
+    now = 219
+    assert room.status()["phase"] == "think"
+
+
+def test_visibility_and_resume(room):
+    room.join("claude")
+    room.join("gemini")
+    room.control("codex", "go")
+    proposal = room.post("codex", "proposal", "first")
+    room.control("codex", "stop")
+    with room.transaction() as r:
+        assert r.phase == "stopped" and not r.visible("claude")
+    with pytest.raises(ProtocolError):
+        room.post("claude", "proposal", "too early")
+    with pytest.raises(ProtocolError):
+        room.control("gemini", "resume")
+    room.control("codex", "resume")
+    room.post("claude", "proposal", "second")
+    room.post("gemini", "proposal", "third")
+    q = room.post("claude", "question", "size?", to="gemini")
+    with pytest.raises(ProtocolError):
+        room.post("gemini", "reply", "bad", to="claude", reply_to=proposal["id"])
+    reply = room.post("gemini", "reply", "ten", to="claude", reply_to=q["id"])
+    with pytest.raises(ProtocolError):
+        room.post("gemini", "reply", "again", to="claude", reply_to=q["id"])
+    with room.transaction() as r:
+        assert r.visible("claude")[-2:] == r.visible("gemini")[-2:] == [q, reply]
+        assert len(r.visible("codex")) == 3
+
+
+def _debate(room, names):
+    for name in names[1:]:
+        room.join(name)
+    room.control("codex", "go")
+    proposals = [room.post(n, "proposal", f"{n} plan") for n in names]
+    for i, name in enumerate(names):
+        room.post(name, "discussion", "reviewed", reply_to=proposals[i - 1]["id"])
+
+
+def _draft(room, revision):
+    tasks = {n: f"task for {n}" for n in room.status()["members"]}
+    return room.post("codex", "assignment", "Use FIFO", revision=revision, assignments=tasks)
+
+
+def test_missing_duplicate_and_stale_votes_do_not_create_majority(room):
+    _debate(room, ["codex", "claude"])
+    first = _draft(room, 1)
+    room.post("codex", "vote", "ok", choice="yes", revision=1)
+    with pytest.raises(ProtocolError):
+        room.post("codex", "vote", "twice", choice="yes", revision=1)
+    room.post("codex", "close", "timeout", revision=1)
+    _draft(room, 2)
+    for revision in (1, 2):
+        with pytest.raises(ProtocolError):
+            room.post(
+                "claude", "vote", "stale", choice="yes", revision=revision, reply_to=first["id"]
+            )
+    room.post("codex", "vote", "ok", choice="yes", revision=2)
+    room.post("claude", "vote", "unsafe", choice="no", revision=2)
+    status = room.status()
+    assert status["phase"] == "blocked"
+    assert status["ballots"][0]["votes"] == {"codex": "yes"}
+    assert not any(b["approved"] for b in status["ballots"])
+    with pytest.raises(ProtocolError):
+        _draft(room, 3)
+
+
+def test_manual_majority_peer_review_and_report(room):
+    names = ["codex", "claude", "gemini"]
+    _debate(room, names)
+    _draft(room, 1)
+    room.post("codex", "vote", "ok", choice="yes", revision=1)
+    room.post("claude", "vote", "ok", choice="yes", revision=1)
+    room.post("gemini", "vote", "Starvation risk", choice="no", revision=1)
+    decision = json.loads((room.path / "decisions/v1.json").read_text())
+    assert decision["approved"] and decision["majority"] == 2
+    results = [room.post(n, "result", f"work by {n}") for n in names]
+    for i, name in enumerate(names):
+        room.post(name, "review", "verified", reply_to=results[i - 1]["id"])
+    with pytest.raises(ProtocolError):
+        room.post("codex", "final", "no evidence")
+    room.post("codex", "final", "Implemented", evidence="queue test passed")
+    assert room.status()["phase"] == "complete"
+    report = (room.path / "result.md").read_text()
+    for text in (
+        "Design a queue",
+        "Use FIFO",
+        "Starvation risk",
+        "Implemented",
+        "queue test passed",
+    ):
+        assert text in report
+    for name in names:
+        path = f"workspace/{name}/result.md"
+        assert path in report and (room.path / path).read_text().strip() == f"work by {name}"
+
+
+def test_rooms_are_separate_and_locally_excluded(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    first = Room.create(tmp_path, "codex", "one")
+    second = Room.create(tmp_path, "codex", "two")
+    first.join("claude")
+    assert first.path != second.path and second.task() == "two"
+    assert second.status()["members"] == ["codex"]
+    lines = (tmp_path / ".git/info/exclude").read_text().splitlines()
+    assert lines.count(".agentic-team/") == 1
+    assert not (tmp_path / ".gitignore").exists()
+    subprocess.run(["git", "check-ignore", "-q", ".agentic-team/"], cwd=tmp_path, check=True)
+
+
+def test_unsafe_member_and_symlink_rejected(room, tmp_path):
+    for name in ("../escape", "all", "codex"):
+        with pytest.raises(ProtocolError):
+            room.join(name)
+    target = tmp_path / "outside"
+    target.mkdir()
+    (room.path / "workspace/claude").symlink_to(target)
+    with pytest.raises(ProtocolError):
+        room.join("claude")
+    assert room.status()["members"] == ["codex"]
+    assert not list(target.iterdir())
+
+
+def test_status_uses_read_lock_and_no_writes_at_countdown(room, monkeypatch):
+    import os
+
+    room.join("claude")
+    meta = room.path / "room.json"
+    before = meta.read_bytes()
+    now = json.loads(before)["last_join"] + 60
+    monkeypatch.setattr("agentic_team.room.time.time", lambda: now)
+    real_open = os.open
+
+    def readonly(path, flags, *args, **kwargs):
+        assert not flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", readonly)
+    assert room.status()["phase"] == "think"
+    assert meta.read_bytes() == before

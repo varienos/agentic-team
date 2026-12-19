@@ -1,0 +1,10 @@
+.venv/
+*.egg-info/
+__pycache__/
+.DS_Store
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.agentic-team/
+build/
+dist/
