@@ -45,9 +45,20 @@ def install_skills(home: Path | None = None) -> list[Path]:
     }
     # Check all destinations before making even the first change.
     pending = {}
+    seen = set()
     for path, client in targets.items():
-        if path.resolve() != path or (path.exists() and not path.is_file()):
+        parent = path.parent.resolve()
+        if (
+            not parent.is_relative_to(home)
+            or path.is_symlink()
+            or (path.exists() and not path.is_file())
+        ):
             raise ValueError(f"Refusing unsafe skill path: {path}")
+        # Use the resolved parent to avoid following a changed alias while writing.
+        path = parent / path.name
+        if path in seen:
+            continue  # e.g. ~/.claude/skills and ~/.agents/skills share one directory
+        seen.add(path)
         content = _marked(_render(source, client), path)
         old = None
         if path.exists():

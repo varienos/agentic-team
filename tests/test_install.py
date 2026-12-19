@@ -74,3 +74,24 @@ def test_invalid_source(home):
     with pytest.raises(ValueError, match="SKILL.md"):
         install.install_skills(home)
     assert not home.exists()
+
+
+@pytest.mark.parametrize("directory", [".claude", ".claude/skills"])
+def test_parent_symlink_within_home(home, directory):
+    destination = home / "dotfiles"
+    destination.mkdir(parents=True)
+    link = home / directory
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(destination, target_is_directory=True)
+    paths = install.install_skills(home)
+    assert all(p.is_file() for p in paths)
+    assert paths[1].resolve().is_relative_to(destination)
+    assert install.install_skills(home) == paths
+
+
+def test_symlink_outside_home_rejected_before_any_install(home):
+    home.mkdir()
+    (home / ".claude").symlink_to(home.parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe"):
+        install.install_skills(home)
+    assert not (home / ".agents").exists()

@@ -25,3 +25,14 @@ Claude Code oturumunun süresi dolmuştu. Gemini CLI mevcut hesap veya proje yap
 İlk 41 test geçerken kayıtlı oy, teslim, kesinti ve metin sınırı için eklenen ilk 10 test hatayı gösterdi. Eksik karar ve teslim dosyalarını geri yükleme testiyle birlikte 52 test geçti. Ruff, paketleme ve skill doğrulaması başarılı.
 
 Kurulu sürümle önceki deneme odasının geçici kopyasında rapor yeniden oluşturuldu. 15 mesaj, oylar ve raporun içeriği korundu. Geçersiz oy ve uzun görev, CLI tarafından 1 çıkış koduyla reddedildi. Bu incelemede canlı model çağrısı yapılmadı.
+
+## Bağımsız inceleme düzeltmeleri
+
+- [x] B01, B03, B05, B08, B09, B10 ve B11 için kurulum ve CLI uyumluluğu
+- [x] B02, B04 ve B06 için eksik üye, teslim ve soru akışları
+- [x] B07 için kesilen sağlayıcı çağrısının kapanması
+- [x] Python sürümleri, gerçek sandbox, paket ve kurulu CLI doğrulaması
+
+B01–B11 özgün sürümde yeniden üretildi. Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 72 test geçti. Ruff, paketleme ve skill doğrulaması başarılı. Codex workspace sandbox içinde Git deposunda oda açıldı. Git durumu temiz kaldı.
+
+Kurulu CLI ile geçici bir projede üç üyeden ikisi onay verdi. Eksik üye gerekçesiyle kayda geçti. Yerel teslim düzenlemesi korundu ve oda tamamlandı. SIGTERM ve SIGHUP denemelerinde sahte sağlayıcı kapandı. Ev içi sembolik bağlantı ile kurulum iki kez doğrulandı. Bu denemelerde gerçek sağlayıcı hesabı kullanılmadı.

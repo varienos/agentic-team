@@ -188,15 +188,20 @@ def test_manual_majority_peer_review_and_report(room):
 
 def test_rooms_are_separate_and_locally_excluded(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    exclude = tmp_path / ".git/info/exclude"
+    original = exclude.read_bytes()
+    exclude.chmod(0o444)
     first = Room.create(tmp_path, "codex", "one")
     second = Room.create(tmp_path, "codex", "two")
     first.join("claude")
     assert first.path != second.path and second.task() == "two"
     assert second.status()["members"] == ["codex"]
-    lines = (tmp_path / ".git/info/exclude").read_text().splitlines()
-    assert lines.count(".agentic-team/") == 1
+    assert exclude.read_bytes() == original
+    assert (tmp_path / ".agentic-team/.gitignore").read_text() == "*\n"
     assert not (tmp_path / ".gitignore").exists()
-    subprocess.run(["git", "check-ignore", "-q", ".agentic-team/"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "check-ignore", "-q", ".agentic-team/AT-001/task.md"], cwd=tmp_path, check=True
+    )
 
 
 def test_unsafe_member_and_symlink_rejected(room, tmp_path):
@@ -334,3 +339,93 @@ def test_rebuild_missing_contribution_and_decision_without_voting_again(approved
         room.control("codex", "resume")
         assert path.read_bytes() == contents
         assert room.status() == original
+
+
+def test_skip_missing_delivery_keeps_threshold_and_allows_completion(room):
+    _debate(room, ["codex", "claude", "gemini"])
+    _draft(room, 1)
+    for name in ("codex", "claude"):
+        room.post(name, "vote", "ok", choice="yes", revision=1)
+    room.post("codex", "close", "timeout", revision=1)
+    first = room.post("codex", "result", "A")
+    second = room.post("claude", "result", "B")
+    room.post("claude", "question", "ready?", to="gemini")
+    with pytest.raises(ProtocolError):
+        room.post("claude", "skip", "unavailable", member="gemini")
+    with pytest.raises(ProtocolError):
+        room.post("codex", "skip", "", member="gemini")
+    room.post("codex", "skip", "quota exhausted", member="gemini")
+    with pytest.raises(ProtocolError):
+        room.post("codex", "skip", "absent", member="claude")
+    with pytest.raises(ProtocolError):
+        room.post("gemini", "result", "late")
+    assert room.status()["ballots"][0]["majority"] == 2
+    assert room.status()["active"] == ["codex", "claude"]
+    room.post("codex", "review", "ok", reply_to=second["id"])
+    room.post("claude", "review", "ok", reply_to=first["id"])
+    room.post("codex", "final", "done", evidence="checked both")
+    assert room.status()["phase"] == "complete"
+    text = (room.path / "result.md").read_text()
+    assert "gemini (no delivery)" in text and "quota exhausted" in text
+    assert "workspace/gemini/result.md" not in text
+
+
+def test_skip_before_debate_does_not_reduce_majority(room):
+    for member in ("a", "b", "c"):
+        room.join(member)
+    room.control("codex", "go")
+    room.post("codex", "skip", "unreachable", member="a")
+    names = ["codex", "b", "c"]
+    proposals = [room.post(n, "proposal", "plan") for n in names]
+    for i, name in enumerate(names):
+        room.post(name, "discussion", "ok", reply_to=proposals[i - 1]["id"])
+    room.post("codex", "assignment", "plan", revision=1, assignments={n: "task" for n in names})
+    for name in names:
+        room.post(name, "vote", "reason", revision=1, choice="no" if name == "b" else "yes")
+    ballot = room.status()["ballots"][0]
+    assert ballot["majority"] == 3 and ballot["closed"] and not ballot["approved"]
+
+
+def test_skipping_reviewer_keeps_delivery_and_reassigns_outstanding_review(room):
+    names = ["codex", "a", "b"]
+    _debate(room, names)
+    _draft(room, 1)
+    for n in names:
+        room.post(n, "vote", "ok", choice="yes", revision=1)
+    host, a, b = [room.post(n, "result", "work") for n in names]
+    room.post("codex", "review", "ok", reply_to=b["id"])
+    room.post("codex", "skip", "offline", member="a")
+    room.post("b", "review", "ok", reply_to=host["id"])
+    with pytest.raises(ProtocolError):
+        room.post("codex", "final", "early", evidence="not ready")
+    room.post("b", "review", "ok", reply_to=a["id"])
+    room.post("codex", "final", "done", evidence="all reviewed")
+    assert "workspace/a/result.md" in (room.path / "result.md").read_text()
+
+
+def test_edited_delivery_does_not_lock_room(approved):
+    room = approved
+    a, b = [room.post(n, "result", "accepted") for n in ("codex", "claude")]
+    changed = room.workspace("claude") / "result.md"
+    changed.write_text("manual change")
+    room.post("codex", "review", "ok", reply_to=b["id"])
+    room.control("codex", "stop")
+    room.control("codex", "resume")
+    room.post("claude", "review", "ok", reply_to=a["id"])
+    room.post("codex", "final", "done", evidence="checked")
+    assert changed.read_text() == "manual change"
+    assert f"messages/{b['id']}.json" in (room.path / "result.md").read_text()
+
+
+def test_configurable_mixed_room_join_window(tmp_path, monkeypatch):
+    now = 0
+    monkeypatch.setattr("agentic_team.room.time.time", lambda: now)
+    room = Room.create(tmp_path, "codex", "task", ["claude"], join_timeout=180)
+    now = 61
+    room.join("gemini")
+    assert room.status()["starts_at"] == 241
+    now = 241
+    with pytest.raises(ProtocolError, match="Already a member"):
+        room.join("gemini")
+    with pytest.raises(ProtocolError, match="frozen"):
+        room.join("other")

@@ -1,7 +1,12 @@
 """Protocol checks using real local processes and disposable model stand-ins."""
 
+import fcntl
+import json
 import os
+import signal
+import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -9,7 +14,7 @@ import pytest
 
 from agentic_team import adapters
 from agentic_team.cli import dispatch, parser
-from agentic_team.driver import wait
+from agentic_team.driver import run_one, wait
 from agentic_team.protocol import ProtocolError
 from agentic_team.room import Room
 
@@ -199,3 +204,186 @@ def test_stdin_does_not_truncate_task_at_whitespace_boundary(cli, monkeypatch, t
     monkeypatch.setattr(sys, "stdin", io.StringIO("a" * 64000 + "\n"))
     result = cli("start")
     assert Room(tmp_path, result["room"]).task() == "a" * 64000
+
+
+@pytest.fixture
+def executing(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "host", "task", ["claude"])
+    room.join("manual")
+    room.control("host", "go")
+    responses = iter(["proposal", "review", "YES\nOK"])
+    monkeypatch.setattr(adapters, "invoke", lambda *_: next(responses))
+    for name in ("host", "manual"):
+        room.post(name, "proposal", "idea")
+    run_one(room, "host")
+    for name in ("host", "manual"):
+        room.post(name, "discussion", "ok", reply_to=wait(room, name, 0)["reply_to"])
+    run_one(room, "host")
+    room.post(
+        "host",
+        "assignment",
+        "plan",
+        revision=1,
+        assignments={n: "work" for n in room.status()["members"]},
+    )
+    for name in ("host", "manual"):
+        room.post(name, "vote", "reason", revision=1, choice="yes")
+    run_one(room, "host")
+    return room
+
+
+def test_incoming_question_preserves_inflight_work(executing, monkeypatch):
+    room = executing
+    calls = []
+
+    def invoke(name, prompt, cwd):
+        action = json.loads(prompt.split("ROOM DATA:\n", 1)[1])["action"]
+        calls.append(action)
+        if action == "result":
+            room.post("manual", "question", "why?", to="claude")
+            return "work product"
+        return "reply"
+
+    monkeypatch.setattr(adapters, "invoke", invoke)
+    for _ in range(3):
+        run_one(room, "host")
+    assert calls == ["result", "reply"]
+    with room.transaction() as r:
+        assert r.submitted("result")["claude"]["content"] == "work product"
+        assert not r.questions and not r.state["failures"]
+
+
+def test_automatic_question_queues_behind_private_question(executing, monkeypatch):
+    room = executing
+    first = room.post("manual", "question", "private", to="host")
+
+    def invoke(name, prompt, cwd):
+        assert "private" not in prompt
+        return "QUESTION host\nnext"
+
+    monkeypatch.setattr(adapters, "invoke", invoke)
+    run_one(room, "host")
+    assert not room.status()["failures"]
+    assert wait(room, "host", 0)["reply_to"] == first["id"]
+    room.post("host", "reply", "ok", to="manual", reply_to=first["id"])
+    second = wait(room, "host", 0)
+    assert second["action"] == "reply" and second["to"] == "claude"
+    room.post("host", "reply", "ok", to="claude", reply_to=second["reply_to"])
+    assert room.status()["actions"]["claude"] == "result"
+
+
+def test_unicode_error_stops_repeated_provider_calls(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "host", "task", ["claude"])
+    room.control("host", "go")
+    room.post("host", "proposal", "idea")
+    calls = []
+
+    def invoke(*args):
+        calls.append(True)
+        return "\ud83d"
+
+    monkeypatch.setattr(adapters, "invoke", invoke)
+    for _ in range(2):
+        assert wait(room, "host", 1)["failures"] == {"claude": "Invalid UTF-8 text"}
+    assert len(calls) == 1
+
+
+def test_large_wait_shows_turn_before_history(tmp_path):
+    room = Room.create(tmp_path, "host", "x" * 4000)
+    room.join("peer")
+    room.control("host", "go")
+    room.post("host", "proposal", "x" * 4000)
+    room.post("peer", "proposal", "y" * 4000)
+    head = json.dumps(wait(room, "host", 0))[:512]
+    assert '"action": "discussion"' in head and '"reply_to": "msg-000002"' in head
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "send AT-001 proposal",
+        "vote AT-001 1 yes",
+        "draft AT-001 1 --assign me work",
+        "finish AT-001 --evidence ok",
+        "skip AT-001 peer",
+    ],
+)
+def test_as_before_and_after_text(command):
+    for args in (["--as", "me", "text"], ["text", "--as", "me"]):
+        assert parser().parse_args(command.split() + args).content == "text"
+    with pytest.raises(SystemExit):
+        parser().parse_args(command.split() + ["--as", "me", "first", "extra"])
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
+def test_interrupted_wait_reaps_provider(tmp_path, sig):
+    room = Room.create(tmp_path, "host", "test", ["codex"])
+    room.control("host", "go")
+    room.post("host", "proposal", "idea")
+    marker = tmp_path / "lock"
+    fake = tmp_path / "codex"
+    fake.write_text(f"""#!{sys.executable}
+import os, fcntl, time
+f=open({str(marker)!r},"w")
+fcntl.flock(f,fcntl.LOCK_EX)
+print(os.getpid(),file=f,flush=True)
+time.sleep(10)
+""")
+    fake.chmod(0o700)
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "agentic_team.cli",
+            "--project",
+            str(tmp_path),
+            "wait",
+            room.path.name,
+            "--as",
+            "host",
+        ],
+        env={**os.environ, "PATH": str(tmp_path), "PYTHONPATH": os.path.abspath("src")},
+    ) as process:
+        try:
+            for _ in range(200):
+                if marker.exists() and marker.read_text():
+                    break
+                time.sleep(0.02)
+            assert marker.read_text()
+            process.send_signal(sig)
+            assert process.wait(timeout=3) == 128 + sig
+            with marker.open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert room.status()["message_count"] == 1
+        finally:
+            if process.poll() is None:
+                process.kill()
+            if marker.exists() and marker.read_text():
+                with marker.open() as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        os.kill(int(marker.read_text()), signal.SIGKILL)
+
+
+def test_skip_offline_automatic_member_through_cli(cli, tmp_path, monkeypatch):
+    status = cli("start", "--join-timeout", "300", "--auto", "claude", "sample")
+    room_id = status["room"]
+    assert status["starts_at"] == status["last_join"] + 300
+    room = Room(tmp_path, room_id)
+    room.join("peer")
+    cli("go", room_id)
+    cli("send", room_id, "proposal", "plan")
+    room.post("peer", "proposal", "peer plan")
+
+    def offline(*args):
+        raise adapters.AdapterError("offline")
+
+    monkeypatch.setattr(adapters, "invoke", offline)
+    assert cli("wait", room_id)["action"] == "error"
+    updated = cli("skip", room_id, "claude", "unavailable")
+    assert updated["failures"] == {}
+    assert updated["actions"]["claude"] == "skipped"
+    assert cli("wait", room_id)["action"] == "discussion"
+    with pytest.raises(ProtocolError):
+        room.join("claude")

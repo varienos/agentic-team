@@ -21,14 +21,16 @@ INSTRUCTIONS = {
 
 def context(room, r, name):
     return dict(
+        **asdict(r.turn(name)),
         room=r.state["room"],
         member=name,
         coordinator=r.host,
         phase=r.phase,
         members=r.members,
+        active=r.active,
+        skipped=r.skipped,
         task=room.task(),
         messages=r.visible(name),
-        **asdict(r.turn(name)),
     )
 
 
@@ -38,7 +40,7 @@ def prompt(data):
         m["from"] == data["member"] and m["type"] == "question" for m in data["messages"]
     ):
         instruction += (
-            " If genuinely blocked, you may instead ask one teammate once. "
+            " If genuinely blocked, you may instead ask one active teammate once. "
             "Use first line QUESTION <member> and the question on the next line."
         )
     return (
@@ -103,7 +105,9 @@ def run_one(room, host):
         except (adapters.AdapterError, ProtocolError) as exc:
             error = str(exc)
         with room.transaction() as r:
-            if epoch != r.state["epoch"] or turn != r.turn(name):
+            current = r.turn(name)
+            interrupted = turn.action == "result" and current.action == "reply"
+            if epoch != r.state["epoch"] or (turn != current and not interrupted):
                 return
             if error is None:
                 try:

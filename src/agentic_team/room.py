@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import re
-import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
@@ -51,28 +50,12 @@ def locked(path, *, blocking=True, shared=False):
         os.close(fd)
 
 
-def ignore_rooms(project):
-    """Use Git's local exclude, including in linked worktrees."""
-    try:
-        git = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"],
-            cwd=project,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        return
-    if git.returncode:
-        return
-    exclude = safe(Path(git.stdout.strip()))
-    exclude.parent.mkdir(exist_ok=True)
-    with exclude.open("a+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
-        if ".agentic-team/" not in f.read().splitlines():
-            f.write("\n.agentic-team/\n")
-            f.flush()
+def ignore_rooms(root):
+    """Keep rooms local even if .git itself is read-only in the host sandbox."""
+    path = safe(root / ".gitignore")
+    previous = path.read_text(encoding="utf-8") if path.exists() else ""
+    if previous.splitlines()[-1:] != ["*"]:
+        save(path, previous + ("\n" if previous and not previous.endswith("\n") else "") + "*\n")
 
 
 class Room:
@@ -83,15 +66,19 @@ class Room:
         require(self.path.is_dir(), f"Room {room_id} not found in {self.project}")
 
     @classmethod
-    def create(cls, project, host, task, auto=()):
+    def create(cls, project, host, task, auto=(), *, join_timeout=JOIN_DELAY):
+        require(
+            type(join_timeout) is int and 1 <= join_timeout <= 86400,
+            "Join timeout must be 1–86400 seconds",
+        )
         member_id(host)
         task = body(task)
         members = [host, *map(member_id, auto)]
         require(len(set(members)) == len(members), "Duplicate member or coordinator")
         project = project.resolve(strict=True)
-        ignore_rooms(project)
         root = directory(project / ".agentic-team")
         with locked(root / ".create.lock"):
+            ignore_rooms(root)
             serial = (
                 max(
                     (
@@ -126,6 +113,7 @@ class Room:
                     "phase": "join",
                     "failures": {},
                     "epoch": 0,
+                    "join_timeout": join_timeout,
                     "last_join": time.time(),
                 },
             )
@@ -138,6 +126,7 @@ class Room:
         try:
             state = json.loads(safe(meta).read_text(encoding="utf-8"))
             members, auto = state["members"], state["auto"]
+            state.setdefault("join_timeout", JOIN_DELAY)
             require(
                 state["version"] == 1
                 and state["room"] == self.path.name
@@ -151,6 +140,8 @@ class Room:
                 and isinstance(state["failures"], dict)
                 and state["failures"].keys() <= set(auto)
                 and isinstance(state["last_join"], (float, int))
+                and type(state["join_timeout"]) is int
+                and 1 <= state["join_timeout"] <= 86400
                 and type(state["epoch"]) is int
                 and type(state["message_count"]) is int
                 and type(state["started"]) is bool
@@ -173,6 +164,9 @@ class Room:
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 raise ProtocolError(f"Invalid room message: {p.name}") from exc
         require(len(current.messages) >= state["message_count"], "Missing published message")
+        # A skip message can survive a crash before the failure map is saved.
+        for skipped in current.skipped:
+            state["failures"].pop(skipped, None)
         current.state = state
         return current
 
@@ -185,7 +179,9 @@ class Room:
             return False
         outputs = [self.path / "result.md"]
         outputs.extend(self.path / "decisions" / f"v{i}.json" for i in range(1, r.revision + 1))
-        outputs.extend(self.path / "workspace" / name / "result.md" for name in r.members)
+        outputs.extend(
+            self.path / "workspace" / name / "result.md" for name in r.submitted("result")
+        )
         return any(not safe(path).is_file() for path in outputs)
 
     @contextmanager
@@ -200,7 +196,7 @@ class Room:
                 not state["paused"]
                 and not state["started"]
                 and len(state["members"]) >= 2
-                and time.time() >= state["last_join"] + JOIN_DELAY
+                and time.time() >= state["last_join"] + state["join_timeout"]
             ):
                 state["started"] = True
             current = self.load_round(state)
@@ -231,7 +227,7 @@ class Room:
                 dict(draft=draft, **tally),
             )
         for name, message in r.submitted("result").items():
-            output = self.delivery_path(name, message["content"])
+            output = safe(self.workspace(name) / "result.md")
             if not output.exists():
                 save(output, message["content"] + "\n")
         if r.phase == "complete":
@@ -243,7 +239,23 @@ class Room:
             for m in r.messages:
                 if m["type"] in ("objection", "review") or m.get("choice") == "no":
                     lines.append(f"**{m['from']} · {m['type']}** {m['content']}")
-            lines += ["## Contributions"] + [f"- [{n}](workspace/{n}/result.md)" for n in r.members]
+            if r.skipped:
+                lines += ["## Unavailable members"]
+                for member, reason in r.skipped.items():
+                    missing = (
+                        "delivery preserved" if member in r.submitted("result") else "no delivery"
+                    )
+                    lines.append(f"- {member} ({missing}) · {reason}")
+            lines.append("## Contributions")
+            for name in r.members:
+                if message := r.submitted("result").get(name):
+                    path = safe(self.workspace(name) / "result.md")
+                    if path.is_file() and path.read_bytes() == (message["content"] + "\n").encode():
+                        lines.append(f"- [{name}](workspace/{name}/result.md)")
+                    else:
+                        lines.append(
+                            f"- [{name}](messages/{message['id']}.json) · accepted message (local file changed)"
+                        )
             lines += ["## Outcome", final["content"], "## Verification", final["evidence"]]
             save(self.path / "result.md", "\n\n".join(lines) + "\n")
 
@@ -259,8 +271,8 @@ class Room:
                 r.state["auto"].remove(name)
                 del r.state["failures"][name]
                 return
-            require(r.phase == "join", "Roster frozen or room stopped")
             require(name not in r.members, "Already a member; use wait or resume")
+            require(r.phase == "join", "Roster frozen or room stopped")
             self.workspace(name)
             r.members.append(name)
             r.state["last_join"] = time.time()
@@ -305,6 +317,8 @@ class Room:
         msg["timestamp"] = time.time()
         save(safe(self.path / "messages") / (msg["id"] + ".json"), msg)
         r.record(msg)
+        if kind == "skip":
+            r.state["failures"].pop(msg["member"], None)
         return msg
 
     def status(self):
@@ -315,8 +329,10 @@ class Room:
                 "phase": "recovery" if repair else r.phase,
                 "path": str(self.path),
                 "ballots": r.tallies,
+                "active": r.active,
+                "skipped": r.skipped,
                 "message_count": len(r.messages),
-                "starts_at": r.state["last_join"] + JOIN_DELAY
+                "starts_at": r.state["last_join"] + r.state["join_timeout"]
                 if r.phase == "join" and len(r.members) > 1
                 else None,
                 "actions": {r.host: "resume"}

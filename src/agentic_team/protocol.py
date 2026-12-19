@@ -28,6 +28,10 @@ def body(text):
         len(text.removesuffix("\n")) <= MAX_TEXT and text.strip(),
         f"Expected 1–{MAX_TEXT} characters",
     )
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ProtocolError("Invalid UTF-8 text") from None
     return text.strip()
 
 
@@ -47,6 +51,8 @@ class Round:
         self.host = state["coordinator"]
         self.messages = []
         self.questions = {}
+        self.skipped = {}
+        self.reviewed = set()
         self.drafts = []
         self.tallies = []
         self._submitted = {}
@@ -55,11 +61,15 @@ class Round:
     def revision(self):
         return len(self.drafts)
 
+    @property
+    def active(self):
+        return [name for name in self.members if name not in self.skipped]
+
     def restore(self, message):
         """Replay a stored event through the same checks as a live turn."""
         fields = {
             key: message[key]
-            for key in ("to", "reply_to", "revision", "assignments", "choice", "evidence")
+            for key in ("to", "reply_to", "revision", "assignments", "choice", "evidence", "member")
             if key in message
         }
         expected = self.message(message["from"], message["type"], message["content"], **fields)
@@ -75,9 +85,17 @@ class Round:
         self.messages.append(message)
         self._submitted.setdefault(kind, {})[sender] = message
         if kind == "question":
-            self.questions[message["to"]] = message
+            self.questions[message["id"]] = message
         elif kind == "reply":
-            del self.questions[sender]
+            del self.questions[message["reply_to"]]
+        elif kind == "review":
+            self.reviewed.add(message["reply_to"])
+        elif kind == "skip":
+            member = message["member"]
+            self.skipped[member] = message["content"]
+            self.questions = {
+                key: q for key, q in self.questions.items() if member not in (q["from"], q["to"])
+            }
         elif kind == "assignment":
             self.drafts.append(message)
             self.tallies.append(
@@ -89,12 +107,12 @@ class Round:
                     "approved": False,
                 }
             )
-        elif kind in ("vote", "close"):
+        if kind in ("vote", "close", "skip") and self.tallies and not self.tallies[-1]["closed"]:
             ballot = self.tallies[-1]
             votes = ballot["votes"]
             if kind == "vote":
                 votes[sender] = message["choice"]
-            if kind == "close" or len(votes) == len(self.members):
+            if kind == "close" or all(n in votes for n in self.active):
                 ballot["closed"] = True
                 ballot["approved"] = list(votes.values()).count("yes") >= ballot["majority"]
 
@@ -109,29 +127,40 @@ class Round:
             return "stopped"
         if not self.state["started"]:
             return "join"
-        if len(self.submitted("proposal")) < len(self.members):
+        if not all(n in self.submitted("proposal") for n in self.active):
             return "think"
-        if len(self.submitted("discussion")) + len(self.submitted("objection")) < len(self.members):
+        if any(
+            n not in self.submitted("discussion") and n not in self.submitted("objection")
+            for n in self.active
+        ):
             return "discuss"
         if not self.revision or not self.tallies[-1]["approved"]:
             if self.revision and self.tallies[-1]["closed"] and self.revision == 2:
                 return "blocked"
             return "decide"
-        if len(self.submitted("result")) < len(self.members):
+        if not all(n in self.submitted("result") for n in self.active):
             return "execute"
         return "review"
 
-    def peer(self, name, kind):
-        previous = self.members[self.members.index(name) - 1]
-        return self.submitted(kind)[previous]
+    def pending_reviews(self):
+        # Keep every actual delivery, including one from a member who left later.
+        # Route only unfinished reviews to the next available peer in roster order.
+        for sender, result in self.submitted("result").items():
+            if result["id"] in self.reviewed:
+                continue
+            index = self.members.index(sender)
+            peers = self.members[index + 1 :] + self.members[:index]
+            yield next(peer for peer in peers if peer not in self.skipped), result["id"]
 
     def turn(self, name):
         require(name in self.members, "Join the room first")
+        if name in self.skipped:
+            return Turn("skipped")
         if self.phase in ("stopped", "complete", "blocked"):
             return Turn(self.phase)
         if self.phase == "join":
             return Turn("wait")
-        if question := self.questions.get(name):
+        if question := next((q for q in self.questions.values() if q["to"] == name), None):
             return Turn("reply", question["from"], question["id"])
         if any(q["from"] == name for q in self.questions.values()):
             return Turn("wait")
@@ -142,7 +171,8 @@ class Round:
             and name not in self.submitted("discussion")
             and name not in self.submitted("objection")
         ):
-            peer = self.peer(name, "proposal")
+            active = self.active
+            peer = self.submitted("proposal")[active[active.index(name) - 1]]
             return Turn("discussion", "all", peer["id"])
         if self.phase == "decide":
             if not self.revision or self.tallies[-1]["closed"]:
@@ -153,14 +183,16 @@ class Round:
         if self.phase == "execute" and name not in self.submitted("result"):
             return Turn("result", context={"assignment": self.drafts[-1]["assignments"][name]})
         if self.phase == "review":
-            if name not in self.submitted("review"):
-                return Turn("review", reply_to=self.peer(name, "result")["id"])
-            if name == self.host and len(self.submitted("review")) == len(self.members):
+            pending = list(self.pending_reviews())
+            for reviewer, message_id in pending:
+                if name == reviewer:
+                    return Turn("review", reply_to=message_id)
+            if name == self.host and not pending and not self.questions:
                 return Turn("finish")
         return Turn("wait")
 
     def visible(self, name):
-        blind = len(self.submitted("proposal")) < len(self.members)
+        blind = any(n not in self.submitted("proposal") for n in self.active)
         return [
             m
             for m in self.messages
@@ -179,22 +211,38 @@ class Round:
         assignments=None,
         choice=None,
         evidence=None,
+        member=None,
     ):
         if revision is not None:
             require(type(revision) is int, "Invalid revision")
         turn = self.turn(name)
         require(self.phase not in ("join", "blocked", "stopped", "complete"), "Room is not active")
-        require(to == "all" or to in self.members, "Unknown recipient")
+        require(name not in self.skipped, "Member has been skipped")
+        require(to == "all" or to in self.active, "Unknown or inactive recipient")
         require(to != name, "Cannot send a message to yourself")
         extra = {}
-        if kind in ("question", "progress"):
+        if kind == "skip":
+            require(
+                name == self.host and to == "all" and reply_to is None,
+                "Only the coordinator may skip a member",
+            )
+            require(member in self.active and member != self.host, "Expected an active peer")
+            require(
+                len(self.active) - 1 >= len(self.members) // 2 + 1,
+                "Cannot skip below the original majority",
+            )
+            extra["member"] = member
+        elif kind in ("question", "progress"):
             require(
                 self.phase in ("discuss", "execute"),
                 "Questions and progress require discuss or execute",
             )
             if kind == "question":
                 require(to != "all", "Address one member")
-                require(to not in self.questions, "Wait for the pending reply")
+                require(
+                    not any(q["to"] == to and q["from"] == name for q in self.questions.values()),
+                    "Wait for the pending reply",
+                )
             require(not reply_to, "Use reply for a response")
         elif kind == "close":
             require(
@@ -227,6 +275,16 @@ class Round:
             expected = {"assignment": "draft", "objection": "discussion", "final": "finish"}.get(
                 kind, kind
             )
+            # A question that arrived during generation must not invalidate a
+            # result. The unanswered question is still the member's next turn.
+            if (
+                kind == "result"
+                and turn.action == "reply"
+                and self.phase == "execute"
+                and name not in self.submitted("result")
+                and not any(q["from"] == name for q in self.questions.values())
+            ):
+                turn = Turn("result")
             require(expected == turn.action and expected != "wait", f"Expected {turn.action}")
             require(to == turn.to, f"Expected recipient {turn.to}")
             require(reply_to == turn.reply_to, f"Expected reply to {turn.reply_to}")
@@ -235,8 +293,8 @@ class Round:
                 extra["revision"] = revision
             if kind == "assignment":
                 require(
-                    assignments and set(assignments) == set(self.members),
-                    "Assign one task to each member",
+                    assignments and set(assignments) == set(self.active),
+                    "Assign one task to each active member",
                 )
                 extra["assignments"] = {key: body(value) for key, value in assignments.items()}
             if kind == "vote":

@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import signal
 import sys
 from pathlib import Path
 
@@ -10,13 +11,27 @@ from . import adapters
 from .driver import wait
 from .install import install_skills
 from .protocol import MAX_TEXT, require
-from .room import Room
+from .room import JOIN_DELAY, Room
+
+
+class TeamParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        parsed, extra = self.parse_known_args(args, namespace)
+        # Before Python 3.13, a flag between required and optional positionals
+        # can leave the last argument unconsumed in a subcommand.
+        if (
+            len(extra) == 1
+            and getattr(parsed, "content", False) is None
+            and not extra[0].startswith("-")
+        ):
+            parsed.content = extra.pop()
+        if extra:
+            self.error("unrecognized arguments: " + " ".join(extra))
+        return parsed
 
 
 def parser():
-    p = argparse.ArgumentParser(
-        prog="agentic-team", description="Project-local agent collaboration"
-    )
+    p = TeamParser(prog="agentic-team", description="Project-local agent collaboration")
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Shared project directory")
     commands = p.add_subparsers(required=True, dest="command")
     commands.add_parser(
@@ -34,10 +49,16 @@ def parser():
         return child
 
     start = sub("start", "Open a room with a task", text=True)
+    start.add_argument(
+        "--join-timeout", type=int, default=JOIN_DELAY, help="Seconds after last join (default 60)"
+    )
     start.add_argument("--auto", default="", help="Comma-separated other CLIs to invite")
     sub("join", "Register a manual participant")
     sub("status", "Show members, actions and votes")
     sub("go", "Freeze the roster early")
+    skip = sub("skip", "Record an unavailable member without reducing the majority")
+    skip.add_argument("peer")
+    skip.add_argument("content", nargs="?", help="Reason, or read stdin")
     sub("stop", "Pause the room")
     sub("resume", "Unpause or retry failed automatic turns")
     inbox = sub("wait", "Wait for your next turn, driving auto members as coordinator")
@@ -92,7 +113,9 @@ def dispatch(args):
         auto = args.auto.split(",") if args.auto else []
         for provider in auto:
             adapters.check_provider(provider)
-        return Room.create(args.project, args.member, content(args), auto).status()
+        return Room.create(
+            args.project, args.member, content(args), auto, join_timeout=args.join_timeout
+        ).status()
     room = Room(args.project, args.room)
     if cmd == "status":
         return room.status()
@@ -104,6 +127,8 @@ def dispatch(args):
         room.join(name)
     elif cmd in ("go", "stop", "resume"):
         room.control(name, cmd)
+    elif cmd == "skip":
+        room.post(name, "skip", content(args), member=args.peer)
     elif cmd == "send":
         return room.post(name, args.kind, content(args), to=args.to, reply_to=args.reply_to)
     elif cmd == "draft":
@@ -121,9 +146,19 @@ def dispatch(args):
     return room.status()
 
 
+def terminate(signum, _frame):
+    # Unwind the adapter context so the whole provider process group is reaped.
+    raise SystemExit(128 + signum)
+
+
 def entrypoint():
+    handlers = {}
     try:
-        response = dispatch(parser().parse_args())
+        args = parser().parse_args()
+        if args.command == "wait":
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                handlers[sig] = signal.signal(sig, terminate)
+        response = dispatch(args)
         print(json.dumps(response, ensure_ascii=False, indent=2))
         return 1 if response.get("action") == "error" else 0
     except (ValueError, OSError, adapters.AdapterError) as exc:
@@ -132,6 +167,9 @@ def entrypoint():
     except KeyboardInterrupt:
         print("Interrupted. The room is preserved.", file=sys.stderr)
         return 130
+    finally:
+        for sig, previous in handlers.items():
+            signal.signal(sig, previous)
 
 
 if __name__ == "__main__":
