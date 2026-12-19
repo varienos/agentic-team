@@ -12,7 +12,7 @@ Use the installed `agentic-team` CLI from the same project directory in every cl
 - For a task, use `agentic-team start --as ME "task"`. Include scope, relevant permitted excerpts and acceptance criteria. Never include credentials or unrelated chat history. With explicit `--auto claude,gemini` (or another list), pass that flag to start, excluding yourself. These are new local CLI sessions with the providers' own usage and permissions. Do not automatically invite anyone else.
 - Immediately show the room ID, absolute project directory and invitation (`/agentic-team join ROOM` or `$agentic-team join ROOM`). Continue waiting. At least two members are needed. The roster freezes 60 seconds after the last join. Only use `agentic-team go ROOM --as ME` to start early if asked.
 - For `join ROOM`, use `agentic-team join ROOM --as ME`. Read the task from the room. Never start a second room or repeat the user task.
-- For `status ROOM`, run `agentic-team status ROOM` and report. The coordinator handles `stop ROOM`, `go ROOM` or `resume ROOM` with the corresponding CLI command and `--as ME`. Resume as a participant by returning to the loop. Stop preserves history.
+- For `status ROOM`, run `agentic-team status ROOM` and report. If the phase is `recovery`, tell the coordinator to use `resume ROOM` to rebuild missing outputs from the log. Never resubmit an accepted contribution. The coordinator handles `stop ROOM`, `go ROOM` or `resume ROOM` with the corresponding CLI command and `--as ME`. Resume as a participant by returning to the loop. Stop preserves history.
 
 ## Take turns
 

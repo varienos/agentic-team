@@ -9,7 +9,7 @@ from pathlib import Path
 from . import adapters
 from .driver import wait
 from .install import install_skills
-from .protocol import require
+from .protocol import MAX_TEXT, require
 from .room import Room
 
 
@@ -80,7 +80,8 @@ def content(args):
     if args.content is not None:
         return args.content
     require(not sys.stdin.isatty(), "Supply text as an argument or on stdin")
-    return sys.stdin.read(64001)
+    # Allow one final newline and read one more character to detect overflow.
+    return sys.stdin.read(MAX_TEXT + 2)
 
 
 def dispatch(args):

@@ -187,3 +187,15 @@ def test_failed_cli_can_rejoin_manually_without_extra_vote(tmp_path, monkeypatch
     assert status["members"] == ["host", "claude"]
     assert status["auto"] == [] and not status["failures"]
     assert status["phase"] == "discuss"
+
+
+def test_stdin_does_not_truncate_task_at_whitespace_boundary(cli, monkeypatch, tmp_path):
+    import io
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("x" * 64000 + "\nDo not publish."))
+    with pytest.raises(ProtocolError, match="64000"):
+        cli("start")
+    assert not (tmp_path / ".agentic-team").exists()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("a" * 64000 + "\n"))
+    result = cli("start")
+    assert Room(tmp_path, result["room"]).task() == "a" * 64000

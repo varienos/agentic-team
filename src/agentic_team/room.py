@@ -8,9 +8,10 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
-from .protocol import Round, body, member_id, require
+from .protocol import ProtocolError, Round, body, member_id, require
 
 JOIN_DELAY = 60
 
@@ -131,21 +132,61 @@ class Room:
         return room
 
     def workspace(self, name):
-        return directory(safe(self.path / "workspace") / member_id(name))
+        return directory(directory(self.path / "workspace") / member_id(name))
+
+    def read_state(self, meta):
+        try:
+            state = json.loads(safe(meta).read_text(encoding="utf-8"))
+            members, auto = state["members"], state["auto"]
+            require(
+                state["version"] == 1
+                and state["room"] == self.path.name
+                and isinstance(members, list)
+                and members
+                and members[0] == state["coordinator"]
+                and len({member_id(n) for n in members}) == len(members)
+                and isinstance(auto, list)
+                and len(set(auto)) == len(auto)
+                and set(auto) <= set(members[1:])
+                and isinstance(state["failures"], dict)
+                and state["failures"].keys() <= set(auto)
+                and isinstance(state["last_join"], (float, int))
+                and type(state["epoch"]) is int
+                and type(state["message_count"]) is int
+                and type(state["started"]) is bool
+                and type(state["paused"]) is bool
+                and (not state["started"] or len(members) >= 2),
+                "Invalid roster or room state",
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            raise ProtocolError("Invalid room.json") from exc
+        return state
 
     def load_round(self, state):
-        messages = []
+        # Pause is a present-day control, not a prohibition on past events.
+        current = Round({**state, "paused": False})
         for p in sorted(safe(self.path / "messages").glob("msg-*.json")):
-            m = json.loads(safe(p).read_text(encoding="utf-8"))
-            require(
-                m["id"] == p.stem == f"msg-{len(messages) + 1:06d}"
-                and m["room"] == state["room"]
-                and m["version"] == 1,
-                "Corrupt or missing room message",
-            )
-            messages.append(m)
-        require(len(messages) >= state.get("message_count", 0), "Missing published message")
-        return Round(state, messages)
+            try:
+                message = json.loads(safe(p).read_text(encoding="utf-8"))
+                require(message["id"] == p.stem, "Filename mismatch")
+                current.restore(message)
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise ProtocolError(f"Invalid room message: {p.name}") from exc
+        require(len(current.messages) >= state["message_count"], "Missing published message")
+        current.state = state
+        return current
+
+    def needs_recovery(self, r):
+        # Each published event is authoritative. room.json is checkpointed only
+        # after its derived files are ready.
+        if len(r.messages) != r.state["message_count"]:
+            return True
+        if r.phase != "complete":
+            return False
+        outputs = [self.path / "result.md"]
+        outputs.extend(self.path / "decisions" / f"v{i}.json" for i in range(1, r.revision + 1))
+        outputs.extend(self.path / "workspace" / name / "result.md" for name in r.members)
+        return any(not safe(path).is_file() for path in outputs)
 
     @contextmanager
     def transaction(self, *, read_only=False):
@@ -153,9 +194,8 @@ class Room:
         safe(self.path)
         meta = self.path / "room.json"
         with locked(self.path / ".lock", shared=read_only):
-            original = safe(meta).read_text(encoding="utf-8")
-            state = json.loads(original)
-            require(state["version"] == 1 and state["room"] == self.path.name, "Invalid room")
+            state = self.read_state(meta)
+            original = deepcopy(state)
             if (
                 not state["paused"]
                 and not state["started"]
@@ -167,23 +207,32 @@ class Room:
             yield current
             if read_only:
                 return
-            latest = Round(state, current.messages)
-            state["phase"] = latest.phase
+            repair = self.needs_recovery(current)
+            state["phase"] = current.phase
             state["message_count"] = len(current.messages)
-            if state != json.loads(original):
-                self.project_files(latest)
+            if repair or state != original:
+                self.project_files(current)
                 save(meta, state)
+
+    def delivery_path(self, name, text):
+        path = safe(self.workspace(name) / "result.md")
+        if path.exists():
+            require(
+                path.is_file() and path.read_bytes() == (text + "\n").encode(),
+                f"Conflicting delivery. Move {path} before retrying.",
+            )
+        return path
 
     def project_files(self, r):
         """Rebuild human-readable files after a message or a recovered partial write."""
         for draft, tally in zip(r.drafts, r.tallies):
             save(
-                safe(self.path / "decisions") / f"v{tally['revision']}.json",
+                directory(self.path / "decisions") / f"v{tally['revision']}.json",
                 dict(draft=draft, **tally),
             )
         for name, message in r.submitted("result").items():
-            output = self.workspace(name) / "result.md"
-            if not safe(output).exists():
+            output = self.delivery_path(name, message["content"])
+            if not output.exists():
                 save(output, message["content"] + "\n")
         if r.phase == "complete":
             final = r.messages[-1]
@@ -219,7 +268,9 @@ class Room:
     def control(self, name, command):
         with self.transaction() as r:
             require(name == r.host, "Only the coordinator can control this room")
-            require(r.phase != "complete", "Room already complete")
+            if r.phase == "complete":
+                require(command == "resume" and self.needs_recovery(r), "Room already complete")
+                return
             if command == "go":
                 require(
                     r.phase == "join" and len(r.members) >= 2, "Need an open room with 2+ members"
@@ -249,21 +300,26 @@ class Room:
         if kind == "vote" and r.drafts and fields.get("reply_to") is None:
             fields["reply_to"] = r.drafts[-1]["id"]
         msg = r.message(name, kind, content, **fields)
+        if kind == "result":
+            self.delivery_path(name, msg["content"])
         msg["timestamp"] = time.time()
         save(safe(self.path / "messages") / (msg["id"] + ".json"), msg)
-        r.messages.append(msg)
+        r.record(msg)
         return msg
 
     def status(self):
         with self.transaction(read_only=True) as r:
+            repair = self.needs_recovery(r)
             return {
                 **r.state,
-                "phase": r.phase,
+                "phase": "recovery" if repair else r.phase,
                 "path": str(self.path),
                 "ballots": r.tallies,
                 "message_count": len(r.messages),
                 "starts_at": r.state["last_join"] + JOIN_DELAY
                 if r.phase == "join" and len(r.members) > 1
                 else None,
-                "actions": {n: r.turn(n).action for n in r.members},
+                "actions": {r.host: "resume"}
+                if repair
+                else {n: r.turn(n).action for n in r.members},
             }

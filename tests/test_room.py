@@ -229,3 +229,108 @@ def test_status_uses_read_lock_and_no_writes_at_countdown(room, monkeypatch):
     monkeypatch.setattr(os, "open", readonly)
     assert room.status()["phase"] == "think"
     assert meta.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"from": "outsider"},
+        {"from": "codex"},
+        {"revision": 2},
+        {"reply_to": "msg-000001"},
+        {"choice": "maybe"},
+        {"type": "final", "evidence": "not reviewed"},
+    ],
+)
+def test_persisted_ballots_must_still_follow_protocol(room, change):
+    _debate(room, ["codex", "claude"])
+    _draft(room, 1)
+    room.post("codex", "vote", "yes", revision=1, choice="yes")
+    vote = room.post("claude", "vote", "yes", revision=1, choice="yes")
+    path = room.path / "messages" / (vote["id"] + ".json")
+    path.write_text(json.dumps({**vote, **change}))
+    with pytest.raises(ProtocolError, match=vote["id"]):
+        room.status()
+    with pytest.raises(ProtocolError):
+        room.post("codex", "result", "unapproved")
+    assert not (room.workspace("codex") / "result.md").exists()
+
+
+@pytest.fixture
+def approved(room):
+    _debate(room, ["codex", "claude"])
+    _draft(room, 1)
+    for member in ("codex", "claude"):
+        room.post(member, "vote", "OK", revision=1, choice="yes")
+    return room
+
+
+def test_existing_result_cannot_misrepresent_a_delivery(approved):
+    path = approved.workspace("claude") / "result.md"
+    path.write_text("Earlier, unrelated work")
+    before = approved.status()
+    with pytest.raises(ProtocolError, match="result.md"):
+        approved.post("claude", "result", "New work")
+    assert path.read_text() == "Earlier, unrelated work"
+    assert approved.status() == before
+    path.rename(path.with_suffix(".bak"))
+    approved.post("claude", "result", "New work")
+    assert path.read_text().strip() == "New work"
+
+
+def test_final_report_recovered_after_interrupted_write(approved, monkeypatch):
+    import agentic_team.room as storage
+
+    room = approved
+    first, second = [room.post(n, "result", "work") for n in ("codex", "claude")]
+    room.post("codex", "review", "OK", reply_to=second["id"])
+    room.post("claude", "review", "OK", reply_to=first["id"])
+    report = room.path / "result.md"
+    original = storage.save
+
+    def interrupted(path, data):
+        if path == report:
+            raise OSError("disk full")
+        original(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "save", interrupted)
+        with pytest.raises(OSError, match="disk full"):
+            room.post("codex", "final", "Delivered", evidence="verified")
+    room = Room(room.project, room.path.name)
+    status = room.status()
+    assert status["phase"] == "recovery" and not report.exists()
+    assert status["actions"]["codex"] == "resume"
+    room.control("codex", "resume")
+    assert room.status()["phase"] == "complete"
+    assert room.status()["message_count"] == status["message_count"]
+    assert "verified" in report.read_text()
+    report.unlink()
+    assert room.status()["phase"] == "recovery"
+    room.control("codex", "resume")
+    assert "Delivered" in report.read_text()
+
+
+def test_malformed_state_gives_a_room_error(room):
+    path = room.path / "room.json"
+    state = json.loads(path.read_text())
+    state.pop("coordinator")
+    path.write_text(json.dumps(state))
+    with pytest.raises(ProtocolError, match="room.json"):
+        room.status()
+
+
+def test_rebuild_missing_contribution_and_decision_without_voting_again(approved):
+    room = approved
+    first, second = [room.post(n, "result", n) for n in ("codex", "claude")]
+    room.post("codex", "review", "OK", reply_to=second["id"])
+    room.post("claude", "review", "OK", reply_to=first["id"])
+    room.post("codex", "final", "Delivered", evidence="verified")
+    original = room.status()
+    for path in (room.path / "decisions/v1.json", room.path / "workspace/claude/result.md"):
+        contents = path.read_bytes()
+        path.unlink()
+        assert room.status()["phase"] == "recovery"
+        room.control("codex", "resume")
+        assert path.read_bytes() == contents
+        assert room.status() == original

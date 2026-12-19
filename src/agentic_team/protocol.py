@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+MAX_TEXT = 64_000
+
 
 class ProtocolError(ValueError):
     pass
@@ -20,9 +22,13 @@ def member_id(name):
 
 
 def body(text):
-    text = text.strip()
-    require(text and len(text) <= 64000, "Expected 1–64000 characters")
-    return text
+    # A heredoc normally includes one final newline. Validate before stripping
+    # whitespace so an overlong prefix cannot masquerade as a complete input.
+    require(
+        len(text.removesuffix("\n")) <= MAX_TEXT and text.strip(),
+        f"Expected 1–{MAX_TEXT} characters",
+    )
+    return text.strip()
 
 
 @dataclass
@@ -35,38 +41,68 @@ class Turn:
 
 
 class Round:
-    def __init__(self, state, messages):
+    def __init__(self, state):
         self.state = state
         self.members = state["members"]
         self.host = state["coordinator"]
-        self.messages = messages
-        answered = {m["reply_to"] for m in messages if m["type"] == "reply"}
-        self.questions = {
-            m["to"]: m for m in messages if m["type"] == "question" and m["id"] not in answered
+        self.messages = []
+        self.questions = {}
+        self.drafts = []
+        self.tallies = []
+        self._submitted = {}
+
+    @property
+    def revision(self):
+        return len(self.drafts)
+
+    def restore(self, message):
+        """Replay a stored event through the same checks as a live turn."""
+        fields = {
+            key: message[key]
+            for key in ("to", "reply_to", "revision", "assignments", "choice", "evidence")
+            if key in message
         }
-        self.drafts = [m for m in messages if m["type"] == "assignment"]
-        self.revision = len(self.drafts)
-        self.majority = len(self.members) // 2 + 1
-        self.tallies = [self.tally(i + 1) for i in range(self.revision)]
-        self.approved = next((t["revision"] for t in self.tallies if t["approved"]), None)
-        self.phase = self._phase()
+        expected = self.message(message["from"], message["type"], message["content"], **fields)
+        require(
+            expected == {k: v for k, v in message.items() if k != "timestamp"},
+            "Message differs from its validated form",
+        )
+        self.record(message)
 
-    def tally(self, revision):
-        events = [m for m in self.messages if m.get("revision") == revision]
-        votes = {m["from"]: m["choice"] for m in events if m["type"] == "vote"}
-        closed = len(votes) == len(self.members) or any(m["type"] == "close" for m in events)
-        return {
-            "revision": revision,
-            "votes": votes,
-            "majority": self.majority,
-            "closed": closed,
-            "approved": closed and list(votes.values()).count("yes") >= self.majority,
-        }
+    def record(self, message):
+        """Index one validated event. A long discussion needs only one pass."""
+        kind, sender = message["type"], message["from"]
+        self.messages.append(message)
+        self._submitted.setdefault(kind, {})[sender] = message
+        if kind == "question":
+            self.questions[message["to"]] = message
+        elif kind == "reply":
+            del self.questions[sender]
+        elif kind == "assignment":
+            self.drafts.append(message)
+            self.tallies.append(
+                {
+                    "revision": self.revision,
+                    "votes": {},
+                    "majority": len(self.members) // 2 + 1,
+                    "closed": False,
+                    "approved": False,
+                }
+            )
+        elif kind in ("vote", "close"):
+            ballot = self.tallies[-1]
+            votes = ballot["votes"]
+            if kind == "vote":
+                votes[sender] = message["choice"]
+            if kind == "close" or len(votes) == len(self.members):
+                ballot["closed"] = True
+                ballot["approved"] = list(votes.values()).count("yes") >= ballot["majority"]
 
-    def submitted(self, *kinds):
-        return {m["from"]: m for m in self.messages if m["type"] in kinds}
+    def submitted(self, kind):
+        return self._submitted.get(kind, {})
 
-    def _phase(self):
+    @property
+    def phase(self):
         if self.submitted("final"):
             return "complete"
         if self.state["paused"]:
@@ -75,9 +111,9 @@ class Round:
             return "join"
         if len(self.submitted("proposal")) < len(self.members):
             return "think"
-        if len(self.submitted("discussion", "objection")) < len(self.members):
+        if len(self.submitted("discussion")) + len(self.submitted("objection")) < len(self.members):
             return "discuss"
-        if not self.revision or not self.approved:
+        if not self.revision or not self.tallies[-1]["approved"]:
             if self.revision and self.tallies[-1]["closed"] and self.revision == 2:
                 return "blocked"
             return "decide"
@@ -101,7 +137,11 @@ class Round:
             return Turn("wait")
         if self.phase == "think" and name not in self.submitted("proposal"):
             return Turn("proposal")
-        if self.phase == "discuss" and name not in self.submitted("discussion", "objection"):
+        if (
+            self.phase == "discuss"
+            and name not in self.submitted("discussion")
+            and name not in self.submitted("objection")
+        ):
             peer = self.peer(name, "proposal")
             return Turn("discussion", "all", peer["id"])
         if self.phase == "decide":
@@ -140,6 +180,8 @@ class Round:
         choice=None,
         evidence=None,
     ):
+        if revision is not None:
+            require(type(revision) is int, "Invalid revision")
         turn = self.turn(name)
         require(self.phase not in ("join", "blocked", "stopped", "complete"), "Room is not active")
         require(to == "all" or to in self.members, "Unknown recipient")
@@ -160,7 +202,9 @@ class Round:
                 and self.phase == "decide"
                 and self.revision
                 and not self.tallies[-1]["closed"]
-                and revision == self.revision,
+                and revision == self.revision
+                and to == "all"
+                and reply_to is None,
                 "Only the coordinator may close the current ballot",
             )
             extra["revision"] = revision

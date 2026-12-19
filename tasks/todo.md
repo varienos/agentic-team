@@ -14,3 +14,14 @@
 Canlı örnekte elle yönetilen koordinatör ve otomatik Codex üyesi 15 mesaj gönderdi. İlk taslak 1–1, düzeltilen taslak 2–0 sonuçlandı. Üyeler birbirlerinin teslimini inceledi. Odadan bağımsız doğrulamada üretilen 11 assert geçti. Yeni bir Codex oturumunda skill üzerinden durum sorgusu da doğrulandı.
 
 Claude Code oturumunun süresi dolmuştu. Gemini CLI mevcut hesap veya proje yapılandırmasıyla isteği reddetti. Hesap ve güven ayarları değiştirilmedi. Üç farklı sağlayıcının birlikte çalışması sahte CLI süreçleriyle doğrulandı.
+
+## Kendi incelemem · 19 Aralık 2026
+
+- [x] Kayıtlı mesajları ve oyları yeniden okurken protokolü doğrula.
+- [x] Eski teslim ile kesilen rapor yazımını güvenli biçimde ele al.
+- [x] Standart girdide sınırı aşan metni kırpmadan reddet.
+- [x] Regresyon testleri, dağıtım paketi ve kurulu komutu denetle.
+
+İlk 41 test geçerken kayıtlı oy, teslim, kesinti ve metin sınırı için eklenen ilk 10 test hatayı gösterdi. Eksik karar ve teslim dosyalarını geri yükleme testiyle birlikte 52 test geçti. Ruff, paketleme ve skill doğrulaması başarılı.
+
+Kurulu sürümle önceki deneme odasının geçici kopyasında rapor yeniden oluşturuldu. 15 mesaj, oylar ve raporun içeriği korundu. Geçersiz oy ve uzun görev, CLI tarafından 1 çıkış koduyla reddedildi. Bu incelemede canlı model çağrısı yapılmadı.

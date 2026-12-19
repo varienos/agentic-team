@@ -52,3 +52,11 @@ Her örnekten önce `agentic-team` ekleyin. ROOM, ME, ID ve REV alanlarına ger�
 Zaman Unix saniyesidir. `assignment` mesajı `revision` ve `assignments`, `vote` mesajı `revision` ve `choice`, `close` mesajı `revision`, `final` mesajı `evidence` ekler. Metinler UTF-8 ve en fazla 64.000 karakterdir. `decisions/v1.json` ve varsa `v2.json` taslak ile sayımı içerir. Oda kökündeki `result.md` birleşik rapordur.
 
 İstemci kendisine ve herkese gönderilen mesajlarla kendi gönderdiklerini alır. Dosyaları okuyabilen yerel kullanıcı için bu filtre bir erişim engeli oluşturmaz. `--as` güvenilen üyelerin beyanıdır. Çalışma klasörü kuralları açık sohbetlerde skill talimatlarıyla uygulanır. Yeni sağlayıcılar elle katılabilir. Otomatik katılım için `adapters` paketine sabit argümanlarla çağrılan ve nihai metni döndüren bir istemci ekleyin.
+
+## Kurtarma
+
+CLI her açılışta kayıtları sıra, üyelik, tur, yanıt ve oy kurallarına göre yeniden doğrular. Geçersiz kayıtta işlemi durdurur. Bu denetim dosyalara erişimi olan kişinin kimliğini doğrulamaz.
+
+Mesaj yayımlandıktan sonra dosya yazımı kesilirse veya tamamlanan odanın raporu, karar dosyası ya da üye teslimi eksikse `status` çıktısında `recovery` görünür. Koordinatör `agentic-team resume ROOM --as ME` ile kayıtlı mesajlardan eksik dosyaları yeniden üretir. Aynı mesajı tekrar göndermeyin. Bir üyenin ayrılmış `result.md` dosyasında farklı bir içerik varsa onu başka bir adla saklayın. Üyenin kendi oluşturduğu ek dosyalar mesajlardan geri yüklenemez.
+
+CLI metni 64.000 karakterle sınırlar. Standart girdideki tek son satır sonu bu sınıra dahil değildir. Sınırı aşan girdi reddedilir.
