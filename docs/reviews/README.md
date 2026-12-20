@@ -6,6 +6,7 @@ Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short
 
 | Date | Commit | Original verdict | Report |
 | --- | --- | --- | --- |
+| 2026-12-20 | `5b60919` | Address vote integrity and cancellation | [General review](2026-12-20-5b60919.md) |
 | 2026-12-20 | `6e87aee` | Fix installer issues before distribution | [Pre-publication review](2026-12-20-6e87aee.md) |
 | 2026-12-19 | `1dcb19f` | Conditionally ready | [Independent review in Turkish](2026-12-19-1dcb19f.md) |
 
@@ -27,8 +28,21 @@ Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short
 | B12 | Medium | ZIP extraction can turn the skill symlink into plain text | `6e87aee` | Fixed in `fa470a9` |
 | B13 | Medium | Shared skill directories can assign the same ID to two clients | `6e87aee` | Fixed in `fa470a9` |
 | B14 | Low | Checkouts with spaces break the test provider executables | `6e87aee` | Fixed in `fa470a9` |
+| B15 | High | An error response can count as a vote | `5b60919` | Fixed in `ab1083a` |
+| B16 | High | Stopping a room leaves an automatic process running | `5b60919` | Fixed in `ab1083a` |
+| B17 | Medium | A pending manual vote survives a pause | `5b60919` | Fixed in `ab1083a` |
+| B18 | Medium | A failed automatic seat cannot be claimed while paused | `5b60919` | Fixed in `ab1083a` |
+| B19 | Medium | An obsolete question marks a healthy member as failed | `5b60919` | Fixed in `ab1083a` |
+| B20 | Medium | A polling deadline can hide a provider failure | `5b60919` | Fixed in `ab1083a` |
+| B21 | Medium | Automatic invitations can change silently | `5b60919` | Fixed in `ab1083a` |
+| B22 | Medium | Missing outputs can evade recovery before completion | `5b60919` | Fixed in `ab1083a` |
+| B23 | Low | Invalid stored metadata passes replay checks | `5b60919` | Fixed in `ab1083a` |
+| B24 | Low | Excessively nested JSON escapes provider error handling | `5b60919` | Fixed in `ab1083a` |
+| B25 | Medium | A bad skill directory can leave a partial installation | `5b60919` | Fixed in `ab1083a` |
 
 ## Verification
+
+**`ab1083a`** — All 111 tests and the package check passed on macOS under Python 3.11.14, 3.12.13, 3.13.9 and 3.14.7. Ruff passed. All three installed skills validated. In an isolated project, the installed CLI ended an in-flight stand-in process on stop. The late write did not occur. A pre-pause submission was rejected after resume with the original message count intact. The offline example produced a report containing both reviews. This verification used no live providers or hosted runners.
 
 **`fa470a9`** — A clean ZIP extracted into a path containing spaces passed 86 tests on each of Python 3.11.14, 3.12.13, 3.13.9 and 3.14.7 on macOS. The source package built a wheel containing the actual skill and license. The README installation procedure produced three skills in a temporary home. The offline room completed with two votes, two peer reviews and a final report. Ruff and actionlint passed locally. Hosted CI, Linux and live provider calls were outside this verification.
 

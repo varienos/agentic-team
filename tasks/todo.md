@@ -60,3 +60,13 @@ Antigravity ve Codex ayrı geçici dizinlerde onay beklemeden birer dosya oluşt
 
 B12–B14 are documented in the [review register](../docs/reviews/README.md).
 A ZIP of the exact tree committed as `fa470a9` passed the local test and package checks under Python 3.11–3.14 on macOS. The README installation flow ran in a temporary home. The CLI and provider stand-ins worked under a path containing spaces. No hosted workflow or live provider was run for this review.
+
+## General review of 5b60919
+
+- [x] Review the protocol, lifecycle, CLI, provider processes and packaging independently.
+- [x] Reproduce findings with temporary rooms and add regression coverage.
+- [x] Apply focused fixes, verify the installed workflow and record the results.
+
+### Review and verification
+
+Three independent reviews and local reproductions identified B15–B25. The [report](../docs/reviews/2026-12-20-5b60919.md) records the original findings. The [register](../docs/reviews/README.md) tracks the fixes and verification for `ab1083a`. The four Python versions each passed 111 tests and an isolated package installation. Local CLI checks used stand-ins for providers.
