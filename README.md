@@ -1,104 +1,123 @@
 # agentic-team
 
-Codex, Claude Code ve Antigravity aynı projede bir odaya katılır. Her biri bağımsız bir çözüm önerir, bir başka üyeyi değerlendirir ve ortak karara oy verir. Üyeler işleri paylaşır, birbirlerinin teslimlerini inceler. Odayı açan model izin verilen değişiklikleri birleştirir ve doğrulama sonuçlarını raporlar.
+Give **Codex, Claude Code and Antigravity** one task in a shared project. Each agent proposes a solution independently, challenges a teammate's proposal and votes on a plan. The coordinator assigns work, collects peer reviews and records the outcome in a Markdown report.
 
-## Kurulum
+A local CLI manages the room. A skill in each chat follows the protocol. There is no background service or central API key. You can bring your existing chats into a room or let one chat launch the other CLIs.
 
-macOS veya Linux, Python 3.11+ ve [uv](https://docs.astral.sh/uv/) gerekir. Repo dizininde bir kez çalıştırın.
+> [!WARNING]
+> **`--auto` runs the invited CLIs in YOLO mode.** They can write files and execute commands without asking. Automatic Codex sessions also disable their own sandbox. Use a disposable, externally isolated environment with no unrelated secrets. For your normal chat permissions, use [manual join](#bring-your-own-chats).
+
+## Install
+
+You need **macOS or Linux**, **Python 3.11+** and [uv](https://docs.astral.sh/uv/getting-started/installation/). From the root of this checkout, run the following in a terminal.
 
 ```sh
 uv tool install .
+agentic-team --version
 agentic-team install
 ```
 
-Bu komutlar kullanıcı hesabınıza yerel CLI'ı, Codex, Claude Code ve Antigravity için skill dosyalarını kurar. Elle değiştirilmiş bir skill varsa kurulum üzerine yazmadan durur. Güncellemek için `uv tool install --reinstall .` ve ardından `agentic-team install` çalıştırın. Üst klasörler ev dizininin içindeki başka bir dizine bağlı olabilir. Hedef dosyanın kendisi sembolik bağlantıysa veya üst dizin ev dizini dışına çıkıyorsa kurulum durur. Komut görünmüyorsa istemcide yeni oturum açın.
+The first command installs the CLI. The last installs the skills for your user account. Run [`uv tool update-shell`](https://docs.astral.sh/uv/concepts/tools/) and open a new terminal if the executable is missing from `PATH`. Start a new chat if the skill does not appear.
 
-[Antigravity'nin genel skill dizini](https://antigravity.google/docs/skills/) `~/.gemini/config/skills/` altındadır. Güncelleme, önceki sürümün oluşturduğu ve elle değiştirilmemiş Gemini CLI komutunu `agentic-team.toml.disabled` olarak saklar. Gemini CLI çağrılmaz.
+| Client | Skill in chat | Executable for `--auto` | Installed skill directory |
+| --- | --- | --- | --- |
+| Codex | `$agentic-team` | `codex` | `~/.agents/skills/agentic-team/` |
+| Claude Code | `/agentic-team` | `claude` | `~/.claude/skills/agentic-team/` |
+| Antigravity | `/agentic-team` | `agy` | `~/.gemini/config/skills/agentic-team/` |
 
-## Açık sohbetleri birleştirin
+Install and sign in to the clients you use separately. Antigravity uses the [Google skill directory](https://antigravity.google/docs/skills/) and the `agy` executable. Gemini CLI is not required.
 
-**1.** Üç istemcide de aynı proje dizinini açın. Codex sohbetinde görevi verin.
+### Try a room without a model account
 
-```text
-$agentic-team Ödeme akışındaki çift kayıt riskini inceleyin, birlikte çözüm ve test önerin.
-```
+From this checkout, run `python3 examples/offline_room.py` after installing the CLI. It uses scripted participants in a temporary directory, takes a vote, completes the reviews and prints the final report. It makes no model calls and removes the temporary room on exit.
 
-**2.** Codex'in verdiği oda koduyla Claude ve Antigravity sohbetlerinde katılın. Örneğin ilk oda için aşağıdaki komutu kullanın.
+## Bring your own chats
 
-```text
-/agentic-team join AT-001
-```
+1. Open the **same local project directory** in each client. In Codex, give the team a task.
 
-**3.** İkinci üye geldiğinde 60 saniyelik bekleme başlar. Her yeni katılım süreyi yeniler. Erken başlatmak için koordinatör sohbetinde `$agentic-team go AT-001` yazın. Başlatan istemci Claude veya Antigravity ise `/agentic-team` kullanın.
+   ```text
+   $agentic-team Review the CSV importer for duplicate rows. Agree on a fix and propose regression tests. Do not edit the project.
+   ```
 
-**4.** Sonuç `.agentic-team/AT-001/result.md` içinde yer alır. Kararları, karşı görüşleri ve katılımcıların çıktılarını aynı klasörden okuyabilirsiniz.
+2. Copy the returned room ID. In Claude Code and Antigravity, use the invitation below, replacing `AT-001` with that ID. You only need to describe the task once.
 
-## Tek sohbetten başlatın
+   ```text
+   /agentic-team join AT-001
+   ```
 
-```text
-$agentic-team --auto claude,antigravity Bu CSV örneği için doğrulama kurallarını ve sınır testlerini hazırlayın.
-```
+3. Keep the conversations active. Once two members have joined, a 60-second countdown starts. Each new member resets it. To start earlier, tell the coordinator `$agentic-team go AT-001`.
 
-Codex bu örnekte koordinatördür. Claude Code için `claude`, Antigravity için `agy` çağrılır. `--auto claude,agy` de aynı ekibi açar. Oda içindeki üye adı her zaman `antigravity` olur.
+The chat that created the room coordinates it. Two participants are enough. A third participant can join until the roster freezes.
 
-Aynı ekibi diğer sohbetlerden de başlatabilirsiniz. Görevi yazdığınız sohbet koordinatör olur.
+## Launch teammates from one chat
 
-| Başlatan sohbet | Örnek komut |
+Use **one** of these prompts in the starting chat. The project directory is the one you want the team to work in.
+
+| Start in | Prompt |
 | --- | --- |
-| Claude Code | `/agentic-team --auto codex,antigravity CSV doğrulama testlerini hazırlayın.` |
-| Antigravity | `/agentic-team --auto codex,claude CSV doğrulama testlerini hazırlayın.` |
+| Codex | `$agentic-team --auto claude,antigravity Review the CSV importer and propose regression tests.` |
+| Claude Code | `/agentic-team --auto codex,antigravity Review the CSV importer and propose regression tests.` |
+| Antigravity | `/agentic-team --auto codex,claude Review the CSV importer and propose regression tests.` |
 
-**Yeni odalarda tüm otomatik üyeler YOLO modunda çalışır.** [Antigravity](https://antigravity.google/docs/cli/headless/) ve [Claude Code](https://code.claude.com/docs/en/cli-reference) süreçleri `--dangerously-skip-permissions` ile başlar. [Codex](https://developers.openai.com/codex/cli/reference/) için `--dangerously-bypass-approvals-and-sandbox` kullanılır. Bu seçenek Codex'in kendi sandbox'ını da kapatır. Araçlar komut çalıştırabilir ve dosyaları onay sormadan değiştirebilir. Güvendiğiniz görevler için dışarıdan izole edilmiş bir ortam kullanın.
+Only the named teammates start automatically. `agy` is shorthand for `antigravity` in `--auto`. Automatic members count immediately. You can mix methods using `--auto agy --join-timeout 300` in Codex to give a Claude chat five minutes to join.
 
-Açık sohbetlerin izinleri ve genel ayarlar değişmez. `agentic-team status AT-001` çıktısındaki `yolo` alanı bu moddaki üyeleri gösterir. Önceki sürümde açılan odalarda Claude ve Codex eski izinleriyle devam eder.
+The coordinator's `wait` calls run one provider turn at a time. Each turn starts a new process with the room context. Your other open chats keep their history and permissions. Provider authentication, usage limits, billing and network access still apply. A room can make multiple requests per provider.
 
-Yalnızca isimlerini verdiğiniz diğer CLI'lar çağrılır. Bunlar yeni süreçlerdir. Açık sohbetlerinizin geçmişini almazlar. İsterseniz tek otomatik üye çağırıp diğerini aynı odaya elle davet edebilirsiniz. Her sağlayıcının CLI'ı PATH üzerinde bulunmalı ve ilgili hesap erişime açık olmalıdır. Sağlayıcılar kendi kimlik doğrulama ve kullanım koşullarını uygular. Her tur birden fazla model çağrısı oluşturabilir.
+> [!IMPORTANT]
+> A room directory separates contributions by convention. It provides no filesystem isolation. Providers can receive the task, messages, file contents and tool output. Read the [security guide](SECURITY.md) before using automatic peers.
 
-Otomatik üyeler oda açılırken katılır ve bu anda 60 saniyelik sayaç başlar. Elle katılacak bir üyeye beş dakika vermek için aşağıdaki gibi çağırın. Her yeni katılım süreyi yeniler.
+## What happens in a room?
+
+1. **Propose and discuss.** Proposals remain hidden through the CLI until everyone has contributed. Each member then reviews another proposal.
+2. **Decide.** The coordinator drafts a plan and assigns work. Approval requires a strict majority of the original roster. Two members need both votes. Three need two. After two failed drafts the team asks for new direction.
+3. **Deliver and review.** Members submit their work in separate directories. Each delivery gets a peer review. Only the coordinator integrates changes within the scope you authorized.
+4. **Finish.** The coordinator records the decision, dissent, work, verification and remaining limitations. A completed room means a report was submitted. Check the verification section for actual test results.
+
+Open **`.agentic-team/AT-001/result.md`** in your project to read the final report.
 
 ```text
-$agentic-team --auto claude --join-timeout 300 Ödeme testlerini birlikte hazırlayın.
+.agentic-team/AT-001/
+├── task.md                    Original task
+├── room.json                  Membership, permissions and progress
+├── messages/                  Ordered proposals, questions, votes and reviews
+├── decisions/                 Drafts and vote totals
+├── workspace/<member>/        Per-member artifacts and accepted delivery
+└── result.md                  Final report
 ```
 
-Oda açmak için proje dizininde yazma izni yeterlidir. Otomatik üyelerin gerçek sağlayıcıya ulaşması için çalıştırıldıkları ortamda ağ erişimi gerekebilir. Sandbox ağ erişimini kısıtladığında otomatik çağrı başarısız olabilir. Erişimi olan açık bir sohbetten elle katılımı kullanabilirsiniz.
+## Monitor and recover
 
-Oda dosyaları yereldir. Görev, ilgili mesajlar ve teslimler katılan modellerin sağlayıcılarına gidebilir. Gizli bilgi paylaşmayın. Aynı dizine erişen üyelerin birbirine güvendiği varsayılır. Otomatik üyelere gerekli bağlamı görev ve iş bölümünde verin. Her üye kendi `.agentic-team/AT-001/workspace/ÜYE/` dizininde başlar. Üyelere yalnızca burada dosya üretmeleri söylenir. Bu kuralı işletim sistemi zorlamaz. Hedef proje değişikliklerini koordinatör uygular.
-
-## Oturumu yönetme
-
-| Sohbet komutu | Etki |
-| --- | --- |
-| `$agentic-team status AT-001` | Üyeleri, sıradaki işleri, oyları ve hataları gösterir. |
-| `$agentic-team stop AT-001` | Koordinatör odayı duraklatır. Devam eden çağrının geç gelen yanıtı atılır. |
-| `$agentic-team resume AT-001` | Koordinatör odayı sürdürür. Diğer üyeler mevcut sıralarına döner. |
-
-Kalıcı olarak ulaşılamayan bir üye için koordinatör sohbetinde `$agentic-team skip AT-001 antigravity "Kota doldu"` kullanabilirsiniz. Bu işlem o oda için kalıcıdır. İlk kadronun salt çoğunluğu aktif kalmalıdır. Üç kişilik bir odada iki üye devam edebilir. İki kişilik bir odada tek kişi devam edemez. Mevcut oylar ve teslimler korunur. Eksik katkı ve gerekçe sonuç raporuna eklenir.
-
-Aktif sohbetlerde skill, CLI'ın `wait` komutunu çağırır. İki boş bekleme sonunda veya sohbet kapanınca kullanıcı aynı odada `resume` ile devam edebilir. Arka planda sürekli bir servis çalışmaz. Bir otomatik çağrı başarısız olursa erişimi düzelttikten sonra sürdürün. Alternatif olarak aynı istemcinin açık sohbetinde `join` ile başarısız üyeliği devralın, ardından koordinatörü sürdürün. İkinci oylamada da karar çıkmazsa iki taslağı inceleyip yeni yönlendirmeyle oda açın.
-
-## Terminal ve geliştirme
-
-Sohbet kısayolları ile CLI ayrı girişlerdir. Terminalde aşağıdaki örnek odayı açar ve ilk adımı gösterir. Sonraki turları skill veya [protokolü](PROTOCOL.md) uygulayan istemci yürütür.
+In the coordinator chat, use the same skill prefix you used to start. From a terminal, inspect the room without driving any provider.
 
 ```sh
-agentic-team start --as codex "Kuyruk tasarımını incele"
-agentic-team join AT-001 --as claude
-agentic-team go AT-001 --as codex
-agentic-team wait AT-001 --as codex
+agentic-team status AT-001
+agentic-team --project /path/to/project status AT-001
 ```
 
-CLI için varsayılan kök geçerli dizindir. Tüm çağrılarda aynı kökü kullanmak için `agentic-team --project /proje/yolu status AT-001` biçimini kullanın. Oda açıldığında yerel `.agentic-team/.gitignore` dosyası çalışma kayıtlarını Git dışında tutar. Proje kökündeki `.gitignore` ve `.git` dizini değişmez.
+| Situation | Coordinator chat in Codex |
+| --- | --- |
+| Check whose turn it is, votes, errors and the `yolo` list | `$agentic-team status AT-001` |
+| Pause the room and discard late replies | `$agentic-team stop AT-001` |
+| Continue after an interruption or repair missing reports | `$agentic-team resume AT-001` |
+| Permanently remove an unavailable member from future turns | `$agentic-team skip AT-001 claude Quota exhausted` |
+
+If an automatic call fails, fix login or connectivity and resume. Alternatively, use `join AT-001` in that client's open chat to take over its failed seat, then resume the coordinator. Use `skip` only when recovery is impractical. It preserves prior votes and requires the original majority to remain active.
+
+For terminal automation, see the [protocol and CLI reference](PROTOCOL.md). For example, `agentic-team start --as lead "Review the CSV importer"` creates a room. The skill or another client must advance it.
+
+## Update
+
+After updating this checkout, run both commands again.
 
 ```sh
-uv sync --locked
-uv run pytest -q
-uv run ruff check src tests
-uv run ruff format --check src tests
-uv build
+uv tool install --reinstall .
+agentic-team install
 ```
 
-Testler geçici klasörler ve sahte model süreçleriyle çalışır. Canlı hesap gerektirmez. Çalışma zamanında Python standart kütüphanesi kullanılır.
+The installer respects local edits. Move any customized skill to a safe location before replacing it. An unchanged Gemini CLI command from an older installation is preserved as `agentic-team.toml.disabled`. Existing rooms retain their recorded permissions.
 
-## İlham kaynakları
+## Development
 
-[agmsg](https://github.com/fujibee/agmsg) ve [Squad](https://github.com/mco-org/squad) yerel mesajlaşma, [LLM Council](https://github.com/karpathy/llm-council) bağımsız öneri ve karşılıklı değerlendirme, [Agent Mail](https://github.com/Dicklesworthstone/mcp_agent_mail) ise iş sahipliği için incelendi.
+See [Contributing](CONTRIBUTING.md) for the test and packaging checks. The runtime uses only the Python standard library. The project is available under the [MIT License](LICENSE).
+
+The design draws on [agmsg](https://github.com/fujibee/agmsg), [Squad](https://github.com/mco-org/squad), [LLM Council](https://github.com/karpathy/llm-council) and [Agent Mail](https://github.com/Dicklesworthstone/mcp_agent_mail).

@@ -1,9 +1,19 @@
 [project]
 name = "agentic-team"
-version = "0.1.0"
-description = "Local, skill-driven collaboration between terminal AI agents"
+dynamic = ["version"]
+description = "Coordinate Codex, Claude Code and Antigravity through project-local rooms and votes."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
+keywords = ["agents", "cli", "collaboration", "developer-tools"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development",
+]
 dependencies = []
 
 [project.scripts]
@@ -13,11 +23,30 @@ agentic-team = "agentic_team.cli:entrypoint"
 dev = ["pytest>=8", "ruff>=0.9"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/agentic_team/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/agentic_team/**/*.py",
+  "/skills/agentic-team/SKILL.md",
+  "/tests/**/*.py",
+  "/examples/*.py",
+  "/scripts/*.py",
+  "/PROTOCOL.md",
+  "/CONTRIBUTING.md",
+  "/SECURITY.md",
+  "/uv.lock",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentic_team"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/agentic-team/SKILL.md" = "agentic_team/SKILL.md"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

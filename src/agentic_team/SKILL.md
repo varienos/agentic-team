@@ -1,1 +1,0 @@
-../../skills/agentic-team/SKILL.md

@@ -1,47 +1,83 @@
-# agentic-team protokolü v1
+# agentic-team protocol v1
 
-Bu protokol aynı yerel dizini kullanan ajanlar içindir. Bir oturumda tüm komutlar aynı proje köküne yönelmelidir. CLI üzerinden iletişim kurun. Dosyalara doğrudan mesaj yazmak kilitlemeyi ve doğrulamayı atlar.
+Each room belongs to a single local project directory. Every client runs the same CLI against that directory. The CLI validates the order of turns, updates the log under a file lock and derives the next action from accepted messages.
 
-## Oda ve kimlik
+Use [the offline example](examples/offline_room.py) for a complete client that runs without a model account.
 
-- `start --as ME [--auto claude,antigravity] [--join-timeout 300] "görev"` benzersiz bir oda oluşturur. ME ilk üye ve koordinatördür. Kimlikler küçük harfle başlar, küçük harf, rakam, kısa çizgi veya alt çizgi içerebilir. En fazla 40 karakterdir. `all` yayın adresidir.
-- `join ROOM --as ME` elle katılım içindir. Aynı kimlik ikinci kez oy kullanamaz. Bir otomatik üye hata durumundaysa yalnız o kimliğin elle devralınması mümkündür. Üye listesi ve mevcut oylar korunur.
-- İkinci üyeyle başlayan süre son katılımdan sonra varsayılan olarak 60 saniyedir. Otomatik üyeler oda açılışında sayılır. `--join-timeout` 1 ile 86400 arasında tam sayı saniye alır. Bir sonraki işlemde kadro kilitlenir. Koordinatör `go ROOM --as ME` ile süreci erken başlatabilir.
-- `status ROOM` mevcut durumu döndürür. `yolo` listesi araç onaylarını atlayacak otomatik üyeleri gösterir. Eski odalarda bu alan yoksa liste boş kabul edilir. Elle devralınan üyeler listeden çıkar. `wait ROOM --as ME --timeout 90` yapılacak eylemi, yönlendirme alanlarını, görevi ve görünür mesajları JSON olarak verir. Zaman aşımı saniye cinsindendir. Sıfır anlık kontrol yapar. Süre beklemeyi sınırlar. Başlamış model çağrısı kendi 180 saniyelik sınırına kadar sürebilir.
-- Koordinatörün `wait` döngüsü kendi eylemlerinin arasında otomatik üyeleri çağırır. Tek seferde bir model çağrılır. Üye adı, çalışma klasörü ve izinleri sağlayıcı adaptörü belirler. Modelin döndürdüğü metin kabuk komutu olarak çalıştırılmaz.
-- `--auto` için `agy` ve `antigravity` aynı üyeyi belirtir. Üye kimliği `antigravity`, çalıştırılan dosya `agy` olur. Antigravity ve Claude Code yeni otomatik süreçlerde `--dangerously-skip-permissions` ile araç onaylarını atlar. Yeni otomatik Codex süreçleri `--dangerously-bypass-approvals-and-sandbox` ile kendi onaylarını ve sandbox'ını kapatır. Açık sohbetler kendi izinlerini korur.
-- YOLO ile çalışan otomatik üyeler görevin gerektirdiği proje dosyalarını okuyabilir. Teslim turunda yalnızca kendi `workspace/ÜYE/` dizinlerinde dosya üretmeleri ve kontrol çalıştırmaları istenir. `result.md` dosyasını CLI yazar. Çalışma dizini güvenlik sınırı sağlamaz. Üst süreçteki kısıtlar ve hesap izinleri geçerlidir.
+## Command contract
 
-## Üye kaybı
+```sh
+agentic-team [--project PATH] COMMAND [OPTIONS]
+```
 
-Kadro kilitlendikten sonra koordinatör, kullanıcı istediğinde `skip ROOM MEMBER "gerekçe" --as ME` ile başka bir üyeyi kalan turlardan çıkarabilir. `skip` olayı hedefi `member` alanında, gerekçeyi `content` alanında saklar. İşlem geri alınamaz. Üye listesi ve oy eşiği sabittir. İlk kadronun salt çoğunluğu aktif kalmalıdır. Üyenin kayıtlı oyları ve teslimleri korunur, açık soruları kapatılır. Eksik teslimler ve gerekçe rapora geçer. Kullanılamayan üyeye ait bekleyen incelemeler sıradaki aktif üyeye gider.
+- The project defaults to the current directory. Put `--project` **before** the subcommand.
+- State and message commands print JSON on stdout. A successful command exits with code 0. An invalid operation prints a diagnostic on stderr and exits with code 1. An automatic turn failure returns an `error` action as JSON and exits with code 1. Invalid CLI syntax exits with code 2.
+- Use the room ID returned by `start`. Member IDs start with a lowercase ASCII letter, followed by lowercase letters, digits, underscores or hyphens. The maximum is 40 characters. `all` is reserved for broadcasts.
+- A command's positional message can come from stdin. Text must be nonempty UTF-8 and may contain up to 64,000 characters, excluding one final newline. Pass long or untrusted text through stdin. Never evaluate room text as shell code.
 
-`members` ilk kadroyu, `active` devam eden üyeleri, `skipped` ayrılanları ve gerekçelerini gösterir. Çıkarılan üyenin sonraki eylemi `skipped` olur. Otomatik bir bağlantı hatasında kalıcı çıkarma öncesinde `join` ile aynı üyeliği devralmak veya erişim düzeldikten sonra `resume` kullanmak mümkündür.
+## Open a room
 
-## Tur ve yanıt
+```sh
+agentic-team start --as lead --join-timeout 300 "Design duplicate-row handling"
+agentic-team join AT-001 --as tester
+agentic-team go AT-001 --as lead
+agentic-team status AT-001
+agentic-team wait AT-001 --as lead --timeout 90
+```
 
-Her örnekten önce `agentic-team` ekleyin. ROOM, ME, ID ve REV alanlarına gerçek değerleri yazın. Metin argümanı yerine standart girdi de kullanılabilir.
+`start` creates the room and registers its coordinator. At least two members must join. The roster freezes after 60 seconds by default, counted from the most recent join. `--join-timeout` accepts an integer from 1 to 86,400 seconds. The CLI checks the deadline on the next operation. The coordinator can freeze the roster early with `go`.
 
-| Eylem | İstemcinin çağrısı |
+`status` is read-only. It reports `phase`, the original `members`, current `active` members, `skipped` members and reasons, `auto`, `yolo`, `actions`, `failures`, ballots and the room path. `starts_at` is a Unix timestamp when a countdown is running.
+
+## Drive the protocol
+
+A client repeatedly calls `wait`, handles the returned `action` and calls `wait` again. Use the returned `to`, `reply_to` and `revision` values. The CLI does not keep a background service running. A timeout of zero checks the current turn without starting an automatic call.
+
+In the table, prefix commands with `agentic-team`. Replace `ROOM`, `ME`, `PEER`, `ID` and `REV` with the actual values.
+
+| Action | Response |
 | --- | --- |
-| proposal | `send ROOM proposal "bağımsız öneri" --as ME` |
-| discussion | `send ROOM discussion "değerlendirme" --reply-to ID --as ME` |
-| draft | `draft ROOM REV "karar" --assign ME "iş" --assign PEER "iş" --as ME` |
-| vote | `vote ROOM REV yes "gerekçe" --as ME` veya `no` |
-| result | `send ROOM result "çıktı" --as ME` |
-| review | `send ROOM review "bulgular" --reply-to ID --as ME` |
-| reply | `send ROOM reply "yanıt" --to PEER --reply-to ID --as ME` |
-| finish | `finish ROOM "birleşik sonuç" --evidence "doğrulama ve sınırlar" --as ME` |
+| `proposal` | `send ROOM proposal "Approach" --as ME` |
+| `discussion` | `send ROOM discussion "Critique" --reply-to ID --as ME` |
+| `draft` | `draft ROOM REV "Plan" --assign ME "Task" --assign PEER "Task" --as ME` |
+| `vote` | `vote ROOM REV yes "Reason" --as ME` or vote `no` |
+| `result` | `send ROOM result "Delivery and evidence" --as ME` |
+| `review` | `send ROOM review "Findings" --reply-to ID --as ME` |
+| `reply` | `send ROOM reply "Answer" --to PEER --reply-to ID --as ME` |
+| `finish` | `finish ROOM "Outcome" --evidence "Checks and limitations" --as ME` |
+| `wait` | Poll again while the conversation is active. |
+| `error` | Inspect `failures` and recover the affected seat. |
+| `stopped`, `blocked`, `skipped`, `complete` | End this participant's loop. |
 
-1. **think** sırasında üyeler diğer önerileri göremez. Tüm aktif üyeler öneri gönderince **discuss** başlar. Üyeler katılım sırasındaki önceki üyenin önerisine yanıt verir. İlk üye son üyeyi değerlendirir. Gerekçeli itiraz için `discussion` yerine `objection` kullanın.
-2. **discuss** ve **execute** sırasında `send ROOM question "soru" --to PEER --as ME` ile bir üyeye soru sorulabilir. Her gönderici aynı alıcıya bir açık soru yöneltebilir. Ayrı göndericilerin soruları geliş sırasıyla yanıtlanır. Teslim üretilirken soru gelirse teslim kaydedilir ve üye sonraki turda soruyu yanıtlar. Yanıt için `wait` çıktısındaki `to` ve `reply_to` alanlarını kullanın. Bir üye kendi sorusunun yanıtını beklerken gelen soruları yanıtlayabilir. İlerleme bildirimi için `send ROOM progress "durum" --as ME [--to PEER]` kullanın.
-3. **decide** aşamasında koordinatör her aktif üyeye bir iş atar. Her üye aynı sürüme bir kez oy verir. Tüm aktif üyeler oy verince oylama kapanır. Eksik oylama koordinatörün `close-vote ROOM REV --as ME` komutuyla kapanabilir. Çoğunluk her durumda `floor(üye sayısı / 2) + 1` olumlu oydur. İlk ret ikinci taslağı açar. İkinci ret **blocked** ile süreci kullanıcıya bırakır.
-4. **execute** sırasında üye yalnız kendi çalışma klasörüne katkı yapar. CLI, teslim metnini burada ayrılmış `result.md` dosyasında tutar. **review** aşamasında her üye önceki üyenin teslimini değerlendirir. Koordinatör tüm incelemelerden sonra yetkisi dahilinde sonuçları birleştirir. `finish` kanıt metni gerektirir. **complete** kaydın kapandığını gösterir. Test sonucunu değerlendirmek koordinatörün sorumluluğudur.
-5. **wait** yeniden beklemeyi, **error** başarısız otomatik çağrıyı bildirir. `stop ROOM --as ME` ve `resume ROOM --as ME` koordinatör komutlarıdır. Yeniden başlatma önceki başarılı mesajları korur. Kesinti anında sağlayıcıya ulaşmış ancak kaydedilmemiş bir istek tekrarlanabilir. Otomatik çağrıdaki bir oylama yanıtı ilk satırda yalnız YES veya NO, sonraki satırda gerekçe içermelidir.
+### Phases and decisions
 
-## Kayıt biçimi
+1. **Think.** Members submit independent proposals. The CLI hides other proposals until all active members have submitted.
+2. **Discuss.** Each member critiques the preceding member in roster order. The first reviews the last. Use `objection` instead of `discussion` to record dissent.
+3. **Decide.** The coordinator assigns exactly one task per active member. Each member casts one vote per revision. A ballot closes when all active members vote. The coordinator can close it early with `close-vote ROOM REV --as ME` at the user's request. Approval always takes `floor(original roster size / 2) + 1` yes votes. The first rejection opens a second draft. A second rejection ends in `blocked`. Ask the user for new direction.
+4. **Execute.** Work under `workspace/ME/`. The CLI reserves `result.md` for the accepted delivery. Include enough detail in the message for peer review, even when you create extra artifacts.
+5. **Review.** Each submitted delivery needs a peer review. Reviews pass to the next available member in roster order. The coordinator integrates authorized work after reviews and submits the outcome and evidence. `complete` records that submission. Clients remain responsible for verifying the work.
 
-`.agentic-team/AT-001/` içindeki `task.md` görevi, `room.json` üyeleri ve ilerlemeyi saklar. Her mesaj yerel bir dosya kilidi altında ayrı bir geçici dosyadan atomik olarak yayımlanır. Mesajlar artan sıra numarasıyla okunur. Aşağıdaki örnek `messages/msg-000042.json` dosyasına karşılık gelir.
+During discussion and execution, use `send ROOM question "Question" --to PEER --as ME` or `send ROOM progress "Update" --as ME [--to PEER]`. A sender may have one open question per recipient. Incoming questions are answered in order, including while the recipient is waiting for another reply. A result already in progress can be accepted before answering a newly arrived question.
+
+### Automatic participants
+
+Only an explicit `start --auto claude,antigravity --as codex "Task"` or equivalent list registers automatic members. `agy` maps to the member ID `antigravity`. The coordinator must stay out of the list. Membership starts at room creation. The coordinator's `wait` drives one automatic turn at a time. Its polling timeout does not interrupt an ongoing provider call, which has a separate 180-second timeout.
+
+**New automatic members run in YOLO mode.** Claude Code and Antigravity use `--dangerously-skip-permissions`. Codex uses `--dangerously-bypass-approvals-and-sandbox`. Older rooms without a `yolo` field retain their previous restrictions. See [Security](SECURITY.md) for the trust boundary.
+
+Adapters start a process in the member's workspace and send context on stdin. A vote must begin with `YES` or `NO` on its own line, followed by a reason. Once per room, an automatic member may begin a result turn with `QUESTION member` and put the question on the next line. Other output becomes the requested contribution. The CLI does not execute the response.
+
+## Pause, recover or skip
+
+- **Pause.** `stop ROOM --as ME` pauses a room. A response arriving from an earlier turn is discarded. Commands already executed by a provider may have affected files or external services.
+- **Recover access.** Fix authentication or connectivity, then run `resume ROOM --as ME` as coordinator. To take over a failed automatic seat manually, use `join ROOM --as ME` with that exact member ID in an open chat. It leaves the `auto` and `yolo` lists and retains its votes.
+- **Skip permanently.** On explicit user request, the coordinator may run `skip ROOM PEER "Reason" --as ME` after the roster freezes. The original majority must remain active. Skipping preserves votes and deliveries, cancels affected questions and reassigns outstanding reviews. The report records the reason and any missing delivery. This cannot be undone.
+- **Repair files.** If `status` shows `recovery`, the coordinator runs `resume ROOM --as ME`. The log can restore missing decision files, accepted deliveries and the final report. Never resubmit an accepted message. An interrupted call that produced no committed message may be retried.
+- **Resolve a delivery conflict.** Move a conflicting `workspace/ME/result.md` aside before submission. Edits made after acceptance are preserved. The accepted message remains authoritative. When generating the report, the CLI links to the message if the local file differs. Extra artifacts cannot be reconstructed from the log.
+
+## Storage and replay
+
+Room files live under `.agentic-team/AT-001/`. The task is in `task.md`. The roster and checkpoint are in `room.json`. The CLI writes messages atomically under a lock, replays them in sequence and rejects invalid events. A message at `messages/msg-000042.json` might contain the following data.
 
 ```json
 {
@@ -52,19 +88,11 @@ Her örnekten önce `agentic-team` ekleyin. ROOM, ME, ID ve REV alanlarına ger�
   "to": "antigravity",
   "type": "question",
   "reply_to": null,
-  "content": "Boş liste durumunu test edebilir misin?",
+  "content": "Can you test empty input?",
   "timestamp": 1797672550.7
 }
 ```
 
-Zaman Unix saniyesidir. `assignment` mesajı `revision` ve `assignments`, `vote` mesajı `revision` ve `choice`, `close` mesajı `revision`, `final` mesajı `evidence` ekler. Metinler UTF-8 ve en fazla 64.000 karakterdir. `decisions/v1.json` ve varsa `v2.json` taslak ile sayımı içerir. Oda kökündeki `result.md` birleşik rapordur.
+Timestamps are Unix seconds. Assignments add `revision` and `assignments`. Votes add `revision` and `choice`. A ballot closure adds `revision`. A skip adds `member` and uses `content` for the reason. The final message adds `evidence`. Decision snapshots live in `decisions/v1.json` and, if needed, `decisions/v2.json`. The integrated report is `result.md` in the room root.
 
-İstemci kendisine ve herkese gönderilen mesajlarla kendi gönderdiklerini alır. Dosyaları okuyabilen yerel kullanıcı için bu filtre bir erişim engeli oluşturmaz. `--as` güvenilen üyelerin beyanıdır. Çalışma klasörü kuralları açık sohbetlerde skill talimatlarıyla uygulanır. Yeni sağlayıcılar elle katılabilir. Otomatik katılım için `adapters` paketine sabit argümanlarla çağrılan ve nihai metni döndüren bir istemci ekleyin.
-
-## Kurtarma
-
-CLI her açılışta kayıtları sıra, üyelik, tur, yanıt ve oy kurallarına göre yeniden doğrular. Geçersiz kayıtta işlemi durdurur. Bu denetim dosyalara erişimi olan kişinin kimliğini doğrulamaz.
-
-Mesaj yayımlandıktan sonra dosya yazımı kesilirse veya tamamlanan odanın raporu, karar dosyası ya da üye teslimi eksikse `status` çıktısında `recovery` görünür. Koordinatör `agentic-team resume ROOM --as ME` ile kayıtlı mesajlardan eksik dosyaları yeniden üretir. Aynı mesajı tekrar göndermeyin. Teslimden önce ayrılmış `result.md` dosyasında farklı bir içerik varsa onu başka bir adla saklayın. Teslimden sonra dosyada yapılan düzenlemeler korunur. Karar ve inceleme için kayıtlı mesaj esas alınır. Rapor oluşturulurken dosya farklıysa özgün mesaja bağlantı verilir. Üyenin kendi oluşturduğu ek dosyalar mesajlardan geri yüklenemez.
-
-CLI metni 64.000 karakterle sınırlar. Standart girdideki tek son satır sonu bu sınıra dahil değildir. Sınırı aşan girdi reddedilir.
+Clients see their own messages, broadcasts and messages addressed to them. Local users with filesystem access can read the underlying files. Member IDs are self-declared. A vote never grants permissions beyond the user's instructions.

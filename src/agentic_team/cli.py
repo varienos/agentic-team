@@ -7,7 +7,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import adapters
+from . import __version__, adapters
 from .driver import wait
 from .install import install_skills
 from .protocol import MAX_TEXT, require
@@ -32,11 +32,10 @@ class TeamParser(argparse.ArgumentParser):
 
 def parser():
     p = TeamParser(prog="agentic-team", description="Project-local agent collaboration")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Shared project directory")
     commands = p.add_subparsers(required=True, dest="command")
-    commands.add_parser(
-        "install", help="Install the shared user skill for Codex, Claude and Antigravity"
-    )
+    commands.add_parser("install", help="Install skills for Codex, Claude Code and Antigravity")
 
     def sub(cmd, description, *, text=False):
         child = commands.add_parser(cmd, help=description)
@@ -55,6 +54,7 @@ def parser():
     start.add_argument(
         "--auto",
         default="",
+        metavar="PEER[,PEER...]",
         help="Run claude, antigravity (agy) or codex in YOLO mode. This also disables the Codex sandbox.",
     )
     sub("join", "Register a manual participant")

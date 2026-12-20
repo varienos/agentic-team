@@ -50,18 +50,25 @@ def _legacy_command(home: Path) -> tuple[Path, Path, bytes] | None:
     return old, backup, data
 
 
+def _skill_source() -> str:
+    resource = files("agentic_team").joinpath("SKILL.md")
+    if not resource.is_file() and Path(__file__).resolve().parents[1].name == "src":
+        # Editable installs import the source tree instead of the wheel's data files.
+        resource = Path(__file__).resolve().parents[2] / "skills/agentic-team/SKILL.md"
+    return resource.read_text(encoding="utf-8")
+
+
 def install_skills(home: Path | None = None) -> list[Path]:
     """Install or update unedited generated files, returning every target path."""
     home = (home or Path.home()).resolve()
-    source = files("agentic_team").joinpath("SKILL.md").read_text(encoding="utf-8")
+    source = _skill_source()
     targets = {
         home / ".agents/skills/agentic-team/SKILL.md": "shared",
         home / ".claude/skills/agentic-team/SKILL.md": "claude",
         home / ".gemini/config/skills/agentic-team/SKILL.md": "antigravity",
     }
     # Check all destinations before making even the first change.
-    pending = {}
-    seen = set()
+    destinations = {}
     for path, client in targets.items():
         parent = path.parent.resolve()
         if (
@@ -72,9 +79,11 @@ def install_skills(home: Path | None = None) -> list[Path]:
             raise ValueError(f"Refusing unsafe skill path: {path}")
         # Use the resolved parent to avoid following a changed alias while writing.
         path = parent / path.name
-        if path in seen:
-            continue  # e.g. ~/.claude/skills and ~/.agents/skills share one directory
-        seen.add(path)
+        # A shared target must let each host select its own member ID.
+        destinations[path] = "shared" if path in destinations else client
+
+    pending = {}
+    for path, client in destinations.items():
         content = _marked(_render(source, client), path)
         old = None
         if path.exists():

@@ -61,12 +61,9 @@ else:
 
 
 @pytest.fixture
-def cli(tmp_path, monkeypatch):
+def cli(tmp_path, fake):
     for provider in adapters.PROVIDERS:
-        path = tmp_path / ("agy" if provider == "antigravity" else provider)
-        path.write_text(f"#!{sys.executable}\n{FAKE}")
-        path.chmod(0o700)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+        fake(provider, FAKE)
     cli_parser = parser()
 
     def run(*args):
@@ -331,20 +328,21 @@ def test_as_before_and_after_text(command):
 
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
-def test_interrupted_wait_reaps_provider(tmp_path, sig):
+def test_interrupted_wait_reaps_provider(tmp_path, sig, fake):
     room = Room.create(tmp_path, "host", "test", ["codex"])
     room.control("host", "go")
     room.post("host", "proposal", "idea")
     marker = tmp_path / "lock"
-    fake = tmp_path / "codex"
-    fake.write_text(f"""#!{sys.executable}
+    fake(
+        "codex",
+        f"""
 import os, fcntl, time
 f=open({str(marker)!r},"w")
 fcntl.flock(f,fcntl.LOCK_EX)
 print(os.getpid(),file=f,flush=True)
 time.sleep(10)
-""")
-    fake.chmod(0o700)
+""",
+    )
     with subprocess.Popen(
         [
             sys.executable,
@@ -427,15 +425,16 @@ def test_yolo_follows_the_two_automatic_peers_only(cli, tmp_path, host):
 
 
 @pytest.mark.parametrize("member", ["claude", "codex"])
-def test_legacy_room_does_not_gain_tool_permissions(tmp_path, monkeypatch, member):
+def test_legacy_room_does_not_gain_tool_permissions(tmp_path, fake, member):
     room = Room.create(tmp_path, "host", "test", [member])
     path = room.path / "room.json"
     state = json.loads(path.read_text())
     del state["yolo"]
     path.write_text(json.dumps(state))
     assert room.status()["yolo"] == []
-    binary = tmp_path / member
-    binary.write_text(f"""#!{sys.executable}
+    fake(
+        member,
+        f"""
 import sys
 assert "--dangerously-skip-permissions" not in sys.argv
 assert "--dangerously-bypass-approvals-and-sandbox" not in sys.argv
@@ -447,9 +446,8 @@ if "{member}" == "claude":
 else:
     assert sys.argv[sys.argv.index("--sandbox") + 1] == "read-only"
     print("reply")
-""")
-    binary.chmod(0o700)
-    monkeypatch.setenv("PATH", str(tmp_path))
+""",
+    )
     room.control("host", "go")
     run_one(room, "host")
     assert not room.status()["failures"]

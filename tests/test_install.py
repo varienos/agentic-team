@@ -92,6 +92,26 @@ def test_symlink_outside_home_rejected_before_any_install(home):
     assert not (home / ".agents").exists()
 
 
+def test_claude_and_antigravity_sharing_one_directory_get_distinct_ids(home):
+    claude = home / ".claude/skills"
+    claude.mkdir(parents=True)
+    agy = home / ".gemini/config/skills"
+    agy.parent.mkdir(parents=True)
+    agy.symlink_to(claude, target_is_directory=True)
+    shared, first, second = install.install_skills(home)
+    assert first.samefile(second)
+    assert first.read_bytes() == shared.read_bytes()
+    assert "Use your actual host" in second.read_text()
+    assert "Your client is" not in first.read_text()
+    assert install.install_skills(home) == [shared, first, second]
+
+
+def test_install_uses_the_actual_skill_in_a_source_checkout(tmp_path):
+    for path in install.install_skills(tmp_path):
+        assert "name: agentic-team" in path.read_text()
+        assert "--auto claude,antigravity" in path.read_text()
+
+
 def test_legacy_command_is_archived_only_if_generated(home):
     path = home / ".gemini/commands/agentic-team.toml"
     path.parent.mkdir(parents=True)

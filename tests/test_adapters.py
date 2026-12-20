@@ -3,24 +3,11 @@
 import fcntl
 import json
 import subprocess
-import sys
 import time
 
 import pytest
 
 from agentic_team.adapters import PROVIDERS, AdapterError, check_provider, invoke
-
-
-@pytest.fixture
-def fake(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path))
-
-    def install(name, script):
-        executable = tmp_path / ("agy" if name == "antigravity" else name)
-        executable.write_text(f"#!{sys.executable}\n" + script)
-        executable.chmod(0o700)
-
-    return install
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
