@@ -48,3 +48,15 @@ Kurulu CLI ile geçici bir projede üç üyeden ikisi onay verdi. Eksik üye ger
 Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 84 test geçti. Ruff, paketleme ve üç kurulu skill doğrulandı. Kurulu komutla her istemci koordinatör olarak denendi. Her odada yalnızca iki otomatik üye `yolo` listesine girdi. `agy` ve `antigravity` aynı üyeyi seçti. Eski Gemini CLI komutu yedeklendi.
 
 Antigravity ve Codex ayrı geçici dizinlerde onay beklemeden birer dosya oluşturdu. Dosya içerikleri doğrulandı. Claude Code oturumu süresi dolduğu için canlı üçlü çalışma doğrulanamadı. Ortak karar ve teslim akışı sahte CLI süreçleriyle geçti.
+
+## Prepare the repository for its first remote
+
+- [x] Review tracked files, history, packaging and user-facing behavior.
+- [x] Write an English quick start, protocol and contributor guidance.
+- [x] Add repository hygiene rules and repeatable offline checks for the CLI and packaged skill.
+- [x] Verify a clean checkout and record the results before any remote is configured.
+
+### Review and verification
+
+B12–B14 are documented in the [review register](../docs/reviews/README.md).
+A ZIP of the exact tree committed as `fa470a9` passed the local test and package checks under Python 3.11–3.14 on macOS. The README installation flow ran in a temporary home. The CLI and provider stand-ins worked under a path containing spaces. No hosted workflow or live provider was run for this review.

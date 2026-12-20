@@ -1,38 +1,42 @@
-# Kod incelemeleri
+# Review history
 
-Her inceleme ayrı bir dosyadır ve sonradan değiştirilmez. Dosya adı `YYYY-AA-GG-<kısa commit>.md` biçimindedir. Güncel durum yalnızca bu sayfada tutulur.
+Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short-commit>.md`. Keep the original report unchanged after publication. Record the current disposition of each finding here.
 
-## İncelemeler
+## Reviews
 
-| Tarih | Commit | Karar | Rapor |
+| Date | Commit | Original verdict | Report |
 | --- | --- | --- | --- |
-| 2026-12-19 | `1dcb19f` | Koşullu hazır | [Rapor](2026-12-19-1dcb19f.md) |
+| 2026-12-20 | `6e87aee` | Fix installer issues before distribution | [Pre-publication review](2026-12-20-6e87aee.md) |
+| 2026-12-19 | `1dcb19f` | Conditionally ready | [Independent review in Turkish](2026-12-19-1dcb19f.md) |
 
-## Bulgu takibi
+## Findings
 
-| No | Önem | Bulgu | İlk görüldüğü | Durum |
+| ID | Severity | Finding | First seen | Status |
 | --- | --- | --- | --- | --- |
-| B01 | Yüksek | Codex sandbox'ında, git deposunda `start` çalışmıyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B02 | Yüksek | Kaybolan tek üye odayı bitirilemez yapıyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B03 | Orta | Karma ekipte katılım süresi oda açılırken başlıyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B04 | Orta | Sonradan düzenlenen teslim dosyası odayı kilitliyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B05 | Orta | `~/.claude` symlink ise kurulum duruyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B06 | Orta | Otomatik üyede soru, teslimi bozabiliyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B07 | Düşük | Kesilen `wait` sağlayıcı sürecini yaşatıyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B08 | Düşük | Mevcut üyenin `join` hatası yanıltıcı | `1dcb19f` | Düzeltildi (`de24081`) |
-| B09 | Düşük | `wait` çıktısında eylem en sonda | `1dcb19f` | Düzeltildi (`de24081`) |
-| B10 | Düşük | Bozuk Unicode yanıtı `wait` komutunu çökertiyor | `1dcb19f` | Düzeltildi (`de24081`) |
-| B11 | Düşük | Python 3.11'de `--as` sırası | `1dcb19f` | Düzeltildi (`de24081`) |
+| B01 | High | Starting a room fails in a Git checkout under the Codex sandbox | `1dcb19f` | Fixed in `de24081` |
+| B02 | High | One missing member prevents a room from finishing | `1dcb19f` | Fixed in `de24081` |
+| B03 | Medium | The manual join countdown starts too early in mixed teams | `1dcb19f` | Fixed in `de24081` |
+| B04 | Medium | Editing a submitted delivery can block the room | `1dcb19f` | Fixed in `de24081` |
+| B05 | Medium | A symlinked `~/.claude` blocks installation for every client | `1dcb19f` | Fixed in `de24081` |
+| B06 | Medium | Questions can disrupt an automatic delivery | `1dcb19f` | Fixed in `de24081` |
+| B07 | Low | An interrupted wait can leave a provider running | `1dcb19f` | Fixed in `de24081` |
+| B08 | Low | Joining twice produces a misleading error | `1dcb19f` | Fixed in `de24081` |
+| B09 | Low | The next action appears too late in long responses | `1dcb19f` | Fixed in `de24081` |
+| B10 | Low | Invalid Unicode can crash a wait call | `1dcb19f` | Fixed in `de24081` |
+| B11 | Low | Python 3.11 rejects some positions for `--as` | `1dcb19f` | Fixed in `de24081` |
+| B12 | Medium | ZIP extraction can turn the skill symlink into plain text | `6e87aee` | Fixed in `fa470a9` |
+| B13 | Medium | Shared skill directories can assign the same ID to two clients | `6e87aee` | Fixed in `fa470a9` |
+| B14 | Low | Checkouts with spaces break the test provider executables | `6e87aee` | Fixed in `fa470a9` |
 
-## Düzeltme doğrulaması · `de24081`
+## Verification
 
-B01–B11 özgün sürümde yeniden üretildi. Düzeltmelerden sonra Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 72 test geçti. Codex `workspace-write` sandbox'ında Git deposuna oda açıldı ve `.git` değişmedi. Kurulu CLI ile yapılan denemede iki onay ve bir eksik üyeyle rapor oluşturuldu. SIGTERM ve SIGHUP sonrasında sahte sağlayıcı kapandı.
+**`fa470a9`** — A clean ZIP extracted into a path containing spaces passed 86 tests on each of Python 3.11.14, 3.12.13, 3.13.9 and 3.14.7 on macOS. The source package built a wheel containing the actual skill and license. The README installation procedure produced three skills in a temporary home. The offline room completed with two votes, two peer reviews and a final report. Ruff and actionlint passed locally. Hosted CI, Linux and live provider calls were outside this verification.
 
-İlk raporun “Koşullu hazır” kararı incelenen sürüme aittir. Üç gerçek sağlayıcının aynı odada birlikte çalışması ve Linux bu doğrulamanın dışındadır.
+**`de24081`** — B01–B11 were reproduced on the original revision. After fixes, 72 tests passed on Python 3.11.14, 3.13.9 and 3.14.7. A room opened in a Git repository under the Codex workspace sandbox without changing `.git`. The installed CLI generated a report with two approvals and one missing participant. The fake provider exited after SIGTERM and SIGHUP. Linux and a live three-provider room were outside that verification.
 
-## Yeni inceleme eklerken
+## Adding a review
 
-1. İlk değerlendirmeyi bu klasörü okumadan yapın. Önceki bulgular bağımsızlığı bozar.
-2. Ardından takip tablosuyla karşılaştırın. Aynı sorun için mevcut numarayı kullanın, yeni soruna sıradaki numarayı verin. Numaralar yeniden kullanılmaz.
-3. Açık bulguları yeni commit'te yeniden deneyin. Durumu `Açık`, `Düzeltildi (<commit>)` veya `Kabul edildi (gerekçe)` olarak yazın.
-4. Raporu ekleyin ve iki tabloyu güncelleyin.
+1. Review the target commit independently before reading prior conclusions.
+2. Compare findings with this register. Reuse an existing ID for a recurring issue. Assign the next unused ID to a new issue and never recycle IDs.
+3. Retest open issues on the new commit. Record each as open, fixed with a commit reference, or accepted with a reason.
+4. Add the dated report, update both tables and describe the verification and its limits.
