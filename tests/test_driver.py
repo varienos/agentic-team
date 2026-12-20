@@ -22,11 +22,22 @@ FAKE = r"""
 import json, sys
 from pathlib import Path
 
-data = json.loads(sys.stdin.read().split("ROOM DATA:\n", 1)[1])
+request = sys.stdin.read()
+if Path(sys.argv[0]).name == "agy":
+    assert "--dangerously-skip-permissions" in sys.argv
+    request = json.loads(request)["message"]["content"]
+data = json.loads(request.split("ROOM DATA:\n", 1)[1])
 member = data["member"]
 action = data["action"]
 messages = data["messages"]
 assert Path.cwd().name == member
+assert Path.cwd().parents[3] == Path(data["project"])
+if member == "codex":
+    assert "--dangerously-bypass-approvals-and-sandbox" in sys.argv
+    assert "--sandbox" not in sys.argv
+else:
+    assert "--dangerously-skip-permissions" in sys.argv
+assert "Use tools only within" in request
 if action == "proposal":
     assert not messages
 if action == "review":
@@ -34,16 +45,16 @@ if action == "review":
                and m["type"] == "result" for m in messages)
 answer = action + " by " + member
 if action == "vote":
-    answer = ("NO" if member == "gemini" else "YES") + "\nI checked the assignment."
+    answer = ("NO" if member == "antigravity" else "YES") + "\nI checked the assignment."
 if action == "result" and member == "claude":
     if not any(m["type"] == "reply" for m in messages):
-        answer = "QUESTION gemini\nWhich edge case?"
+        answer = "QUESTION antigravity\nWhich edge case?"
     else:
-        assert any(m["type"] == "reply" and m["from"] == "gemini" for m in messages)
+        assert any(m["type"] == "reply" and m["from"] == "antigravity" for m in messages)
 if member == "claude":
     print(json.dumps({"result":answer}))
-elif member == "gemini":
-    print(json.dumps({"response":answer}))
+elif member == "antigravity":
+    print(json.dumps({"event":"result","result":{"status":"SUCCESS","response":answer}}))
 else:
     print(answer)
 """
@@ -52,7 +63,7 @@ else:
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
     for provider in adapters.PROVIDERS:
-        path = tmp_path / provider
+        path = tmp_path / ("agy" if provider == "antigravity" else provider)
         path.write_text(f"#!{sys.executable}\n{FAKE}")
         path.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
@@ -65,7 +76,9 @@ def cli(tmp_path, monkeypatch):
 
 
 def test_three_clients_deliberate_and_finish(cli, tmp_path):
-    room = cli("start", "--auto", "claude,gemini", "Test a queue")["room"]
+    opened = cli("start", "--auto", "claude,antigravity", "Test a queue")
+    assert opened["yolo"] == ["claude", "antigravity"]
+    room = opened["room"]
     cli("go", room)
     assert cli("wait", room)["action"] == "proposal"
     cli("send", room, "proposal", "FIFO")
@@ -85,7 +98,7 @@ def test_three_clients_deliberate_and_finish(cli, tmp_path):
         "claude",
         "implement",
         "--assign",
-        "gemini",
+        "antigravity",
         "test",
     )
     cli("vote", room, "1", "yes", "Handles empty queues")
@@ -98,22 +111,22 @@ def test_three_clients_deliberate_and_finish(cli, tmp_path):
     assert cli("wait", room)["action"] == "finish"
     final = cli("finish", room, "Done", "--evidence", "test passed")
     assert final["phase"] == "complete"
-    assert final["ballots"][0]["votes"] == {"codex": "yes", "gemini": "no", "claude": "yes"}
+    assert final["ballots"][0]["votes"] == {"codex": "yes", "antigravity": "no", "claude": "yes"}
     directory = tmp_path / ".agentic-team" / room
     assert "test passed" in (directory / "result.md").read_text()
     assert (directory / "workspace/claude/result.md").read_text().strip() == "result by claude"
     with Room(tmp_path, room).transaction() as r:
         question = r.submitted("question")["claude"]
-        assert r.submitted("reply")["gemini"]["reply_to"] == question["id"]
+        assert r.submitted("reply")["antigravity"]["reply_to"] == question["id"]
 
 
 def test_mixed_no_impersonation_and_failure_resume(tmp_path, monkeypatch):
-    room = Room.create(tmp_path, "host", "test", ["codex", "gemini"])
+    room = Room.create(tmp_path, "host", "test", ["codex", "antigravity"])
     room.join("manual")
     room.control("host", "go")
     calls = []
 
-    def fake(name, prompt, cwd):
+    def fake(name, prompt, cwd, *, yolo):
         calls.append(name)
         if calls == ["codex"]:
             raise adapters.AdapterError("offline")
@@ -128,10 +141,10 @@ def test_mixed_no_impersonation_and_failure_resume(tmp_path, monkeypatch):
     assert not calls
     assert wait(room, "host", 2)["failures"] == {"codex": "offline"}
     assert wait(room, "host", 2)["action"] == "error"
-    assert calls == ["codex", "gemini"]
+    assert calls == ["codex", "antigravity"]
     room.control("host", "resume")
     assert wait(room, "host", 2)["action"] == "discussion"
-    assert calls == ["codex", "gemini", "codex"]
+    assert calls == ["codex", "antigravity", "codex"]
 
 
 def test_stop_during_inference_discards_stale_response(tmp_path, monkeypatch):
@@ -140,7 +153,7 @@ def test_stop_during_inference_discards_stale_response(tmp_path, monkeypatch):
     room.post("host", "proposal", "A")
     started, release = Event(), Event()
 
-    def fake(*args):
+    def fake(*args, yolo):
         started.set()
         assert release.wait(5)
         return "stale"
@@ -164,10 +177,10 @@ def test_bad_vote_is_not_approval_and_resume_retries_only_it(cli, tmp_path, monk
     assert cli("wait", room)["action"] == "draft"
     cli("draft", room, "1", "A", "--assign", "claude", "A", "--assign", "codex", "B")
     cli("vote", room, "1", "yes", "ok")
-    monkeypatch.setattr(adapters, "invoke", lambda *_: "yes or no?")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: "yes or no?")
     assert cli("wait", room)["action"] == "error"
     assert Room(tmp_path, room).status()["ballots"][0]["votes"] == {"codex": "yes"}
-    monkeypatch.setattr(adapters, "invoke", lambda *_: "YES\nok")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: "YES\nok")
     cli("resume", room)
     assert cli("wait", room)["action"] == "result"
     assert len(list((tmp_path / ".agentic-team" / room / "messages").glob("msg-*.json"))) == 7
@@ -178,7 +191,7 @@ def test_failed_cli_can_rejoin_manually_without_extra_vote(tmp_path, monkeypatch
     room.control("host", "go")
     room.post("host", "proposal", "A")
 
-    def offline(*args):
+    def offline(*args, yolo):
         raise adapters.AdapterError("login required")
 
     monkeypatch.setattr(adapters, "invoke", offline)
@@ -190,7 +203,7 @@ def test_failed_cli_can_rejoin_manually_without_extra_vote(tmp_path, monkeypatch
     room.post("claude", "proposal", "B")
     status = room.status()
     assert status["members"] == ["host", "claude"]
-    assert status["auto"] == [] and not status["failures"]
+    assert status["auto"] == status["yolo"] == [] and not status["failures"]
     assert status["phase"] == "discuss"
 
 
@@ -212,7 +225,7 @@ def executing(tmp_path, monkeypatch):
     room.join("manual")
     room.control("host", "go")
     responses = iter(["proposal", "review", "YES\nOK"])
-    monkeypatch.setattr(adapters, "invoke", lambda *_: next(responses))
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: next(responses))
     for name in ("host", "manual"):
         room.post(name, "proposal", "idea")
     run_one(room, "host")
@@ -236,7 +249,7 @@ def test_incoming_question_preserves_inflight_work(executing, monkeypatch):
     room = executing
     calls = []
 
-    def invoke(name, prompt, cwd):
+    def invoke(name, prompt, cwd, *, yolo):
         action = json.loads(prompt.split("ROOM DATA:\n", 1)[1])["action"]
         calls.append(action)
         if action == "result":
@@ -257,8 +270,10 @@ def test_automatic_question_queues_behind_private_question(executing, monkeypatc
     room = executing
     first = room.post("manual", "question", "private", to="host")
 
-    def invoke(name, prompt, cwd):
-        assert "private" not in prompt
+    def invoke(name, prompt, cwd, *, yolo):
+        assert "private" not in [
+            m["content"] for m in json.loads(prompt.split("ROOM DATA:\n", 1)[1])["messages"]
+        ]
         return "QUESTION host\nnext"
 
     monkeypatch.setattr(adapters, "invoke", invoke)
@@ -278,7 +293,7 @@ def test_unicode_error_stops_repeated_provider_calls(tmp_path, monkeypatch):
     room.post("host", "proposal", "idea")
     calls = []
 
-    def invoke(*args):
+    def invoke(*args, yolo):
         calls.append(True)
         return "\ud83d"
 
@@ -376,7 +391,7 @@ def test_skip_offline_automatic_member_through_cli(cli, tmp_path, monkeypatch):
     cli("send", room_id, "proposal", "plan")
     room.post("peer", "proposal", "peer plan")
 
-    def offline(*args):
+    def offline(*args, yolo):
         raise adapters.AdapterError("offline")
 
     monkeypatch.setattr(adapters, "invoke", offline)
@@ -387,3 +402,55 @@ def test_skip_offline_automatic_member_through_cli(cli, tmp_path, monkeypatch):
     assert cli("wait", room_id)["action"] == "discussion"
     with pytest.raises(ProtocolError):
         room.join("claude")
+
+
+def test_automatic_alias_resolves_to_one_member(cli):
+    assert cli("start", "--auto", "agy", "test")["auto"] == ["antigravity"]
+    with pytest.raises(ProtocolError, match="Duplicate"):
+        cli("start", "--auto", "agy,antigravity", "test")
+
+
+@pytest.mark.parametrize("host", adapters.PROVIDERS)
+def test_yolo_follows_the_two_automatic_peers_only(cli, tmp_path, host):
+    peers = [member for member in adapters.PROVIDERS if member != host]
+    args = ["--project", str(tmp_path), "start", "--as", host, "--auto", ",".join(peers), "test"]
+    opened = dispatch(parser().parse_args(args))
+    room = Room(tmp_path, opened["room"])
+    room.join("observer")
+    assert room.status()["yolo"] == peers
+    room.control(host, "go")
+    for _ in peers:
+        run_one(room, host)
+    assert not room.status()["failures"]
+    with room.transaction() as r:
+        assert set(r.submitted("proposal")) == set(peers)
+
+
+@pytest.mark.parametrize("member", ["claude", "codex"])
+def test_legacy_room_does_not_gain_tool_permissions(tmp_path, monkeypatch, member):
+    room = Room.create(tmp_path, "host", "test", [member])
+    path = room.path / "room.json"
+    state = json.loads(path.read_text())
+    del state["yolo"]
+    path.write_text(json.dumps(state))
+    assert room.status()["yolo"] == []
+    binary = tmp_path / member
+    binary.write_text(f"""#!{sys.executable}
+import sys
+assert "--dangerously-skip-permissions" not in sys.argv
+assert "--dangerously-bypass-approvals-and-sandbox" not in sys.argv
+assert "Do not call tools" in sys.stdin.read()
+if "{member}" == "claude":
+    assert sys.argv[sys.argv.index("--tools") + 1] == ""
+    assert "--strict-mcp-config" in sys.argv
+    print('{{"result":"reply"}}')
+else:
+    assert sys.argv[sys.argv.index("--sandbox") + 1] == "read-only"
+    print("reply")
+""")
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    room.control("host", "go")
+    run_one(room, "host")
+    assert not room.status()["failures"]
+    assert room.status()["actions"][member] == "wait"

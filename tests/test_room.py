@@ -45,7 +45,7 @@ def _participate(room, gate, name):
 
 
 def test_parallel_join_and_send(room):
-    members = ["codex", "claude", "gemini", "other"]
+    members = ["codex", "claude", "antigravity", "other"]
     _parallel(room, _participate, members)
     with room.transaction() as r:
         assert set(r.members) == set(members)
@@ -68,11 +68,11 @@ def _join_or_go(room, gate, name):
 
 def test_join_racing_go_freezes_one_consistent_roster(room):
     room.join("claude")
-    _parallel(room, _join_or_go, ["codex", "gemini"])
+    _parallel(room, _join_or_go, ["codex", "antigravity"])
     state = room.status()
     assert state["phase"] == "think"
-    assert state["members"] in (["codex", "claude"], ["codex", "claude", "gemini"])
-    assert (room.path / "workspace/gemini").exists() == ("gemini" in state["members"])
+    assert state["members"] in (["codex", "claude"], ["codex", "claude", "antigravity"])
+    assert (room.path / "workspace/antigravity").exists() == ("antigravity" in state["members"])
     with pytest.raises(ProtocolError):
         room.join("late")
 
@@ -84,7 +84,7 @@ def test_countdown_restarts_only_for_new_member(room, monkeypatch):
     room.join("claude")
     assert room.status()["starts_at"] == 160
     now = 159
-    room.join("gemini")
+    room.join("antigravity")
     now = 218
     with pytest.raises(ProtocolError):
         room.join("claude")
@@ -95,7 +95,7 @@ def test_countdown_restarts_only_for_new_member(room, monkeypatch):
 
 def test_visibility_and_resume(room):
     room.join("claude")
-    room.join("gemini")
+    room.join("antigravity")
     room.control("codex", "go")
     proposal = room.post("codex", "proposal", "first")
     room.control("codex", "stop")
@@ -104,18 +104,18 @@ def test_visibility_and_resume(room):
     with pytest.raises(ProtocolError):
         room.post("claude", "proposal", "too early")
     with pytest.raises(ProtocolError):
-        room.control("gemini", "resume")
+        room.control("antigravity", "resume")
     room.control("codex", "resume")
     room.post("claude", "proposal", "second")
-    room.post("gemini", "proposal", "third")
-    q = room.post("claude", "question", "size?", to="gemini")
+    room.post("antigravity", "proposal", "third")
+    q = room.post("claude", "question", "size?", to="antigravity")
     with pytest.raises(ProtocolError):
-        room.post("gemini", "reply", "bad", to="claude", reply_to=proposal["id"])
-    reply = room.post("gemini", "reply", "ten", to="claude", reply_to=q["id"])
+        room.post("antigravity", "reply", "bad", to="claude", reply_to=proposal["id"])
+    reply = room.post("antigravity", "reply", "ten", to="claude", reply_to=q["id"])
     with pytest.raises(ProtocolError):
-        room.post("gemini", "reply", "again", to="claude", reply_to=q["id"])
+        room.post("antigravity", "reply", "again", to="claude", reply_to=q["id"])
     with room.transaction() as r:
-        assert r.visible("claude")[-2:] == r.visible("gemini")[-2:] == [q, reply]
+        assert r.visible("claude")[-2:] == r.visible("antigravity")[-2:] == [q, reply]
         assert len(r.visible("codex")) == 3
 
 
@@ -157,12 +157,12 @@ def test_missing_duplicate_and_stale_votes_do_not_create_majority(room):
 
 
 def test_manual_majority_peer_review_and_report(room):
-    names = ["codex", "claude", "gemini"]
+    names = ["codex", "claude", "antigravity"]
     _debate(room, names)
     _draft(room, 1)
     room.post("codex", "vote", "ok", choice="yes", revision=1)
     room.post("claude", "vote", "ok", choice="yes", revision=1)
-    room.post("gemini", "vote", "Starvation risk", choice="no", revision=1)
+    room.post("antigravity", "vote", "Starvation risk", choice="no", revision=1)
     decision = json.loads((room.path / "decisions/v1.json").read_text())
     assert decision["approved"] and decision["majority"] == 2
     results = [room.post(n, "result", f"work by {n}") for n in names]
@@ -342,23 +342,23 @@ def test_rebuild_missing_contribution_and_decision_without_voting_again(approved
 
 
 def test_skip_missing_delivery_keeps_threshold_and_allows_completion(room):
-    _debate(room, ["codex", "claude", "gemini"])
+    _debate(room, ["codex", "claude", "antigravity"])
     _draft(room, 1)
     for name in ("codex", "claude"):
         room.post(name, "vote", "ok", choice="yes", revision=1)
     room.post("codex", "close", "timeout", revision=1)
     first = room.post("codex", "result", "A")
     second = room.post("claude", "result", "B")
-    room.post("claude", "question", "ready?", to="gemini")
+    room.post("claude", "question", "ready?", to="antigravity")
     with pytest.raises(ProtocolError):
-        room.post("claude", "skip", "unavailable", member="gemini")
+        room.post("claude", "skip", "unavailable", member="antigravity")
     with pytest.raises(ProtocolError):
-        room.post("codex", "skip", "", member="gemini")
-    room.post("codex", "skip", "quota exhausted", member="gemini")
+        room.post("codex", "skip", "", member="antigravity")
+    room.post("codex", "skip", "quota exhausted", member="antigravity")
     with pytest.raises(ProtocolError):
         room.post("codex", "skip", "absent", member="claude")
     with pytest.raises(ProtocolError):
-        room.post("gemini", "result", "late")
+        room.post("antigravity", "result", "late")
     assert room.status()["ballots"][0]["majority"] == 2
     assert room.status()["active"] == ["codex", "claude"]
     room.post("codex", "review", "ok", reply_to=second["id"])
@@ -366,8 +366,8 @@ def test_skip_missing_delivery_keeps_threshold_and_allows_completion(room):
     room.post("codex", "final", "done", evidence="checked both")
     assert room.status()["phase"] == "complete"
     text = (room.path / "result.md").read_text()
-    assert "gemini (no delivery)" in text and "quota exhausted" in text
-    assert "workspace/gemini/result.md" not in text
+    assert "antigravity (no delivery)" in text and "quota exhausted" in text
+    assert "workspace/antigravity/result.md" not in text
 
 
 def test_skip_before_debate_does_not_reduce_majority(room):
@@ -422,10 +422,10 @@ def test_configurable_mixed_room_join_window(tmp_path, monkeypatch):
     monkeypatch.setattr("agentic_team.room.time.time", lambda: now)
     room = Room.create(tmp_path, "codex", "task", ["claude"], join_timeout=180)
     now = 61
-    room.join("gemini")
+    room.join("antigravity")
     assert room.status()["starts_at"] == 241
     now = 241
     with pytest.raises(ProtocolError, match="Already a member"):
-        room.join("gemini")
+        room.join("antigravity")
     with pytest.raises(ProtocolError, match="frozen"):
         room.join("other")

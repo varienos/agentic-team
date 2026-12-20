@@ -1,8 +1,17 @@
-"""Claude Code print mode, with neither built-in nor MCP tools."""
+"""Claude Code print mode with automatic tool approval for this process."""
 
 import json
 
 ARGS = (
+    "-p",
+    "--output-format",
+    "json",
+    "--dangerously-skip-permissions",
+    "--no-session-persistence",
+)
+
+# Resuming a pre-upgrade room must preserve its original tool restrictions.
+LEGACY_ARGS = (
     "-p",
     "--output-format",
     "json",

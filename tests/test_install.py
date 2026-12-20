@@ -1,5 +1,3 @@
-import tomllib
-
 import pytest
 
 from agentic_team import install
@@ -20,17 +18,14 @@ def test_install_three_clients_and_update(home):
     assert paths == [
         home / ".agents/skills/agentic-team/SKILL.md",
         home / ".claude/skills/agentic-team/SKILL.md",
-        home / ".gemini/commands/agentic-team.toml",
+        home / ".gemini/config/skills/agentic-team/SKILL.md",
     ]
-    for client, path in zip(("codex", "claude"), paths):
+    for client, path in zip(("codex", "claude", "antigravity"), paths):
         text = path.read_text()
         assert text.startswith(HEADER)
         assert f"`{client}`" in text and BODY in text
-    assert "`gemini`" in paths[0].read_text()
-    gemini = tomllib.loads(paths[-1].read_text())["prompt"]
-    assert HEADER not in gemini
-    assert "`gemini`" in gemini and BODY in gemini
-    assert gemini.endswith("{{args}}")
+    assert "`antigravity`" in paths[0].read_text()
+    assert not (home / ".gemini/commands/agentic-team.toml").exists()
 
     inodes = [path.stat().st_ino for path in paths]
     assert install.install_skills(home) == paths
@@ -41,7 +36,7 @@ def test_install_three_clients_and_update(home):
 
 
 def test_conflict_is_checked_before_writing_any_file(home):
-    path = home / ".gemini/commands/agentic-team.toml"
+    path = home / ".gemini/config/skills/agentic-team/SKILL.md"
     path.parent.mkdir(parents=True)
     path.write_text('prompt = "mine"')
     with pytest.raises(ValueError, match="overwrite"):
@@ -94,4 +89,32 @@ def test_symlink_outside_home_rejected_before_any_install(home):
     (home / ".claude").symlink_to(home.parent, target_is_directory=True)
     with pytest.raises(ValueError, match="unsafe"):
         install.install_skills(home)
+    assert not (home / ".agents").exists()
+
+
+def test_legacy_command_is_archived_only_if_generated(home):
+    path = home / ".gemini/commands/agentic-team.toml"
+    path.parent.mkdir(parents=True)
+    old = install._marked('prompt = "legacy"', path)
+    path.write_text(old)
+    install.install_skills(home)
+    assert not path.exists()
+    backup = path.with_suffix(".toml.disabled")
+    assert backup.read_text() == old
+    path.write_text(old.replace("legacy", "mine"))
+    install.install_skills(home)
+    assert path.read_text() == old.replace("legacy", "mine")
+    assert backup.read_text() == old
+
+
+def test_legacy_backup_conflict_stops_before_install(home):
+    path = home / ".gemini/commands/agentic-team.toml"
+    path.parent.mkdir(parents=True)
+    old = install._marked('prompt = "legacy"', path)
+    path.write_text(old)
+    backup = path.with_suffix(".toml.disabled")
+    backup.write_text("mine")
+    with pytest.raises(ValueError, match="custom backup"):
+        install.install_skills(home)
+    assert path.read_text() == old and backup.read_text() == "mine"
     assert not (home / ".agents").exists()

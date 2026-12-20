@@ -7,10 +7,11 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import claude, codex, gemini
+from . import antigravity, claude, codex
 
-_CLIENTS = {"codex": codex, "claude": claude, "gemini": gemini}
+_CLIENTS = {"codex": codex, "claude": claude, "antigravity": antigravity}
 PROVIDERS = tuple(_CLIENTS)
+YOLO_PROVIDERS = frozenset({"codex", "claude", "antigravity"})
 
 
 class AdapterError(Exception):
@@ -20,9 +21,10 @@ class AdapterError(Exception):
 def _executable(name: str) -> str:
     if name not in _CLIENTS:
         raise AdapterError("Unsupported provider. Choose " + ", ".join(PROVIDERS))
-    executable = shutil.which(name)
+    binary = "agy" if name == "antigravity" else name
+    executable = shutil.which(binary)
     if not executable:
-        raise AdapterError(f"{name} CLI not found on PATH")
+        raise AdapterError(f"{binary} CLI not found on PATH")
     return os.path.abspath(executable)
 
 
@@ -31,21 +33,14 @@ def check_provider(name: str) -> None:
     _executable(name)
 
 
-def _exit_hint(name: str, code: int, stdout: bytes, stderr: bytes) -> str:
+def _exit_hint(name: str, stdout: bytes) -> str:
     """Only fixed messages may reach the room, even on authentication failures."""
     if name == "claude" and b"Failed to authenticate: OAuth session expired" in stdout:
         return "OAuth session expired. Sign in again with Claude Code."
-    if name == "gemini":
-        if code == 55 and b"not running in a trusted directory" in stderr:
-            return "Gemini CLI does not trust this directory. Review workspace trust."
-        if code == 1 and any(
-            b"throwIneligibleOrProjectIdError" in data for data in (stdout, stderr)
-        ):
-            return "Check Gemini CLI account eligibility and Google Cloud project configuration."
     return "Check CLI access and login."
 
 
-def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180) -> str:
+def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180, *, yolo: bool = True) -> str:
     """Run a single turn; the calling protocol interprets the answer."""
     executable = _executable(name)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -53,17 +48,21 @@ def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180) -> str:
     if not prompt.strip():
         raise AdapterError("Prompt cannot be empty")
     client = _CLIENTS[name]
+    args = client.ARGS if yolo else getattr(client, "LEGACY_ARGS", None)
+    if not args:
+        raise AdapterError("No automatic tool permissions recorded for this member")
+    stdin = antigravity.request(prompt) if client is antigravity else prompt.encode("utf-8")
     try:
         with subprocess.Popen(
-            [executable, *client.ARGS],
+            [executable, *args],
             cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE if name == "gemini" else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             start_new_session=True,
         ) as process:
             try:
-                stdout, stderr = process.communicate(prompt.encode("utf-8"), timeout=timeout)
+                stdout, _ = process.communicate(stdin, timeout=timeout)
             except BaseException:
                 # A CLI may have launched helpers which also hold open stdout.
                 try:
@@ -76,7 +75,7 @@ def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180) -> str:
     except OSError as exc:
         raise AdapterError(f"Cannot run {name} CLI (errno {exc.errno})") from None
     if process.returncode:
-        hint = _exit_hint(name, process.returncode, stdout, stderr or b"")
+        hint = _exit_hint(name, stdout)
         raise AdapterError(f"{name} CLI exited with code {process.returncode}. {hint}")
     try:
         text = client.answer(stdout.decode("utf-8"))

@@ -5,7 +5,7 @@
 - [x] Üç CLI adaptörü ve otomatik katılım
 - [x] Ortak skill, kurulum ve belgeler
 - [x] Eşzamanlılık, kesinti, karma ekip ve gerçek Codex CLI denemesi
-- [ ] Erişim sağlanınca Claude ve Gemini ile üç sağlayıcıyı aynı canlı odada doğrula
+- [ ] Erişim sağlanınca Claude ve Antigravity ile üç sağlayıcıyı aynı canlı odada doğrula
 
 ## İnceleme · 19 Aralık 2026
 
@@ -36,3 +36,15 @@ Kurulu sürümle önceki deneme odasının geçici kopyasında rapor yeniden olu
 B01–B11 özgün sürümde yeniden üretildi. Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 72 test geçti. Ruff, paketleme ve skill doğrulaması başarılı. Codex workspace sandbox içinde Git deposunda oda açıldı. Git durumu temiz kaldı.
 
 Kurulu CLI ile geçici bir projede üç üyeden ikisi onay verdi. Eksik üye gerekçesiyle kayda geçti. Yerel teslim düzenlemesi korundu ve oda tamamlandı. SIGTERM ve SIGHUP denemelerinde sahte sağlayıcı kapandı. Ev içi sembolik bağlantı ile kurulum iki kez doğrulandı. Bu denemelerde gerçek sağlayıcı hesabı kullanılmadı.
+
+## Antigravity ve otomatik üye izinleri
+
+- [x] Gemini CLI yerine Antigravity CLI ve Antigravity skill'i
+- [x] Codex, Claude ve Antigravity için otomatik üyelikte YOLO, eski odalarda önceki izinler
+- [x] Sahte süreçler, paket ve kurulu komutlarla doğrulama
+
+### Doğrulama
+
+Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 84 test geçti. Ruff, paketleme ve üç kurulu skill doğrulandı. Kurulu komutla her istemci koordinatör olarak denendi. Her odada yalnızca iki otomatik üye `yolo` listesine girdi. `agy` ve `antigravity` aynı üyeyi seçti. Eski Gemini CLI komutu yedeklendi.
+
+Antigravity ve Codex ayrı geçici dizinlerde onay beklemeden birer dosya oluşturdu. Dosya içerikleri doğrulandı. Claude Code oturumu süresi dolduğu için canlı üçlü çalışma doğrulanamadı. Ortak karar ve teslim akışı sahte CLI süreçleriyle geçti.

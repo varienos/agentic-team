@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
+from .adapters import YOLO_PROVIDERS
 from .protocol import ProtocolError, Round, body, member_id, require
 
 JOIN_DELAY = 60
@@ -108,6 +109,7 @@ class Room:
                     "members": members,
                     "message_count": 0,
                     "auto": list(auto),
+                    "yolo": [name for name in auto if name in YOLO_PROVIDERS],
                     "started": False,
                     "paused": False,
                     "phase": "join",
@@ -127,6 +129,7 @@ class Room:
             state = json.loads(safe(meta).read_text(encoding="utf-8"))
             members, auto = state["members"], state["auto"]
             state.setdefault("join_timeout", JOIN_DELAY)
+            yolo = state.setdefault("yolo", [])
             require(
                 state["version"] == 1
                 and state["room"] == self.path.name
@@ -137,6 +140,9 @@ class Room:
                 and isinstance(auto, list)
                 and len(set(auto)) == len(auto)
                 and set(auto) <= set(members[1:])
+                and isinstance(yolo, list)
+                and len(set(yolo)) == len(yolo)
+                and set(yolo) <= set(auto) & YOLO_PROVIDERS
                 and isinstance(state["failures"], dict)
                 and state["failures"].keys() <= set(auto)
                 and isinstance(state["last_join"], (float, int))
@@ -269,6 +275,8 @@ class Room:
             # open conversation without adding a member or changing the quorum.
             if name in r.state["failures"] and r.phase not in ("stopped", "blocked", "complete"):
                 r.state["auto"].remove(name)
+                if name in r.state["yolo"]:
+                    r.state["yolo"].remove(name)
                 del r.state["failures"][name]
                 return
             require(name not in r.members, "Already a member; use wait or resume")

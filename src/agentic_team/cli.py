@@ -35,7 +35,7 @@ def parser():
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Shared project directory")
     commands = p.add_subparsers(required=True, dest="command")
     commands.add_parser(
-        "install", help="Install the shared user skill for Codex, Claude and Gemini"
+        "install", help="Install the shared user skill for Codex, Claude and Antigravity"
     )
 
     def sub(cmd, description, *, text=False):
@@ -52,7 +52,11 @@ def parser():
     start.add_argument(
         "--join-timeout", type=int, default=JOIN_DELAY, help="Seconds after last join (default 60)"
     )
-    start.add_argument("--auto", default="", help="Comma-separated other CLIs to invite")
+    start.add_argument(
+        "--auto",
+        default="",
+        help="Run claude, antigravity (agy) or codex in YOLO mode. This also disables the Codex sandbox.",
+    )
     sub("join", "Register a manual participant")
     sub("status", "Show members, actions and votes")
     sub("go", "Freeze the roster early")
@@ -110,7 +114,8 @@ def dispatch(args):
     if cmd == "install":
         return {"installed": [str(p) for p in install_skills()]}
     if cmd == "start":
-        auto = args.auto.split(",") if args.auto else []
+        auto = [name.strip() for name in args.auto.split(",")] if args.auto else []
+        auto = ["antigravity" if name == "agy" else name for name in auto]
         for provider in auto:
             adapters.check_provider(provider)
         return Room.create(

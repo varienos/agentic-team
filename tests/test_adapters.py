@@ -16,7 +16,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
 
     def install(name, script):
-        executable = tmp_path / name
+        executable = tmp_path / ("agy" if name == "antigravity" else name)
         executable.write_text(f"#!{sys.executable}\n" + script)
         executable.chmod(0o700)
 
@@ -24,7 +24,7 @@ def fake(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
-def test_stdio_and_read_only_args(fake, tmp_path, name):
+def test_provider_stdio_and_permissions(fake, tmp_path, name):
     prompt = 'Ödeme 🎉\n$(touch unexpected) --unsafe "quoted"'
     output = '{"vote":"yes"}'
     fake(
@@ -39,7 +39,9 @@ print({response!r})
             response={
                 "codex": output,
                 "claude": json.dumps({"result": output, "is_error": False, "subtype": "success"}),
-                "gemini": json.dumps({"response": output, "stats": {}}),
+                "antigravity": json.dumps(
+                    {"event": "result", "result": {"status": "SUCCESS", "response": output}}
+                ),
             }[name]
         ),
     )
@@ -47,19 +49,30 @@ print({response!r})
     assert not (tmp_path / "trace").exists()
     assert invoke(name, prompt, tmp_path) == output
     request, args = json.loads((tmp_path / "trace").read_text())
-    assert request == prompt
+    if name == "antigravity":
+        assert request.endswith("\n") and len(request.splitlines()) == 1
+        assert json.loads(request) == {"event": "user", "message": {"content": prompt}}
+    else:
+        assert request == prompt
     assert prompt not in args
     assert not (tmp_path / "unexpected").exists()
     if name == "codex":
         assert args[0] == "exec" and args[-1] == "-"
-        assert args[args.index("--sandbox") + 1] == "read-only"
+        assert "--dangerously-bypass-approvals-and-sandbox" in args
+        assert "--sandbox" not in args
         assert "--ephemeral" in args and "--skip-git-repo-check" in args
     elif name == "claude":
-        assert "-p" in args and "--strict-mcp-config" in args
-        assert args[args.index("--tools") + 1] == ""
+        assert "-p" in args and "--dangerously-skip-permissions" in args
+        assert not {"--tools", "--permission-mode", "--strict-mcp-config"}.intersection(args)
         assert "--no-session-persistence" in args
     else:
-        assert "-p" in args and args[args.index("--approval-mode") + 1] == "plan"
+        assert "--dangerously-skip-permissions" in args
+        assert "--disable-slash-commands" in args and "--no-server" in args
+        assert (
+            args[args.index("--input-format") + 1]
+            == args[args.index("--output-format") + 1]
+            == "stream-json"
+        )
 
 
 def test_preflight_missing_and_unsupported(fake):
@@ -90,9 +103,16 @@ def test_claude_returns_only_terminal_result_event(fake, tmp_path):
         ("claude", "[]"),
         ("claude", '[{"type":"assistant","result":"private"}]'),
         ("claude", '[{"type":"result","subtype":"success","is_error":true,"result":"private"}]'),
-        ("gemini", '{"error":{"message":"private"},"response":"private"}'),
-        ("gemini", "malformed private output"),
-        ("gemini", '{"response":[]}'),
+        ("antigravity", '{"error":{"message":"private"},"response":"private"}'),
+        ("antigravity", "malformed private output"),
+        ("antigravity", '{"response":[]}'),
+        ("antigravity", '{"event":"step_update","step_update":{"text_delta":"private"}}'),
+        ("antigravity", '{"event":"result","result":{"status":"ERROR","response":"private"}}'),
+        (
+            "antigravity",
+            '{"event":"result","result":{"status":"SUCCESS","error":"private","response":"bad"}}',
+        ),
+        ("antigravity", '{"event":"result","result":{"status":"SUCCESS","response":"ok"}}\n' * 2),
         ("codex", "  "),
     ],
 )
@@ -138,15 +158,7 @@ sys.exit(42)
             "private",
             "OAuth session expired",
         ),
-        ("gemini", 55, "private", "not running in a trusted directory: private", "workspace trust"),
-        (
-            "gemini",
-            1,
-            "private",
-            "at throwIneligibleOrProjectIdError (private)",
-            "account eligibility",
-        ),
-        ("gemini", 1, "private", "unknown error private", "access and login"),
+        ("antigravity", 1, "private", "unknown error private", "access and login"),
     ],
 )
 def test_known_errors_only_report_static_hints(fake, tmp_path, name, code, stdout, stderr, hint):
@@ -161,7 +173,7 @@ def test_known_errors_only_report_static_hints(fake, tmp_path, name, code, stdou
 
 def test_timeout_kills_process_group(fake, tmp_path):
     fake(
-        "gemini",
+        "antigravity",
         """
 import fcntl, pathlib, subprocess, sys
 lock = open("worker.lock", "w")
@@ -172,7 +184,7 @@ child.wait()
 """,
     )
     with pytest.raises(AdapterError, match="timed out"):
-        invoke("gemini", "prompt", tmp_path, timeout=1)
+        invoke("antigravity", "prompt", tmp_path, timeout=1)
     assert (tmp_path / "ready").exists()
     # Process IDs can outlive exited children under a container's PID 1.
     with (tmp_path / "worker.lock").open() as lock:
@@ -198,3 +210,24 @@ def test_keyboard_interrupt_is_propagated_and_worker_reaped(fake, tmp_path, monk
     with pytest.raises(KeyboardInterrupt):
         invoke("codex", "prompt", tmp_path)
     assert processes[0].returncode < 0
+
+
+def test_antigravity_returns_only_the_final_turn(fake, tmp_path):
+    output = "\n".join(
+        (
+            json.dumps({"event": "step_update", "step_update": {"text_delta": "draft"}}),
+            json.dumps(
+                {"event": "result", "result": {"status": "SUCCESS", "response": "YES\nUygun"}}
+            ),
+        )
+    )
+    fake("antigravity", f"print({output!r})")
+    assert invoke("antigravity", "test", tmp_path) == "YES\nUygun"
+
+
+def test_no_fallback_to_gemini_binary(fake, tmp_path):
+    fake("gemini", "raise AssertionError('must never launch')")
+    with pytest.raises(AdapterError, match="agy CLI not found"):
+        check_provider("antigravity")
+    with pytest.raises(AdapterError, match="Unsupported"):
+        check_provider("gemini")

@@ -4,11 +4,13 @@ Bu protokol aynı yerel dizini kullanan ajanlar içindir. Bir oturumda tüm komu
 
 ## Oda ve kimlik
 
-- `start --as ME [--auto claude,gemini] [--join-timeout 300] "görev"` benzersiz bir oda oluşturur. ME ilk üye ve koordinatördür. Kimlikler küçük harfle başlar, küçük harf, rakam, kısa çizgi veya alt çizgi içerebilir. En fazla 40 karakterdir. `all` yayın adresidir.
+- `start --as ME [--auto claude,antigravity] [--join-timeout 300] "görev"` benzersiz bir oda oluşturur. ME ilk üye ve koordinatördür. Kimlikler küçük harfle başlar, küçük harf, rakam, kısa çizgi veya alt çizgi içerebilir. En fazla 40 karakterdir. `all` yayın adresidir.
 - `join ROOM --as ME` elle katılım içindir. Aynı kimlik ikinci kez oy kullanamaz. Bir otomatik üye hata durumundaysa yalnız o kimliğin elle devralınması mümkündür. Üye listesi ve mevcut oylar korunur.
 - İkinci üyeyle başlayan süre son katılımdan sonra varsayılan olarak 60 saniyedir. Otomatik üyeler oda açılışında sayılır. `--join-timeout` 1 ile 86400 arasında tam sayı saniye alır. Bir sonraki işlemde kadro kilitlenir. Koordinatör `go ROOM --as ME` ile süreci erken başlatabilir.
-- `status ROOM` mevcut durumu döndürür. `wait ROOM --as ME --timeout 90` yapılacak eylemi, yönlendirme alanlarını, görevi ve görünür mesajları JSON olarak verir. Zaman aşımı saniye cinsindendir. Sıfır anlık kontrol yapar. Süre beklemeyi sınırlar. Başlamış model çağrısı kendi 180 saniyelik sınırına kadar sürebilir.
-- Koordinatörün `wait` döngüsü kendi eylemlerinin arasında otomatik üyeleri çağırır. Tek seferde bir model çağrılır. Üye adı, çalışma klasörü ve izinleri sağlayıcı adaptörü belirler. Model metni kabuk komutu olarak çalıştırılmaz.
+- `status ROOM` mevcut durumu döndürür. `yolo` listesi araç onaylarını atlayacak otomatik üyeleri gösterir. Eski odalarda bu alan yoksa liste boş kabul edilir. Elle devralınan üyeler listeden çıkar. `wait ROOM --as ME --timeout 90` yapılacak eylemi, yönlendirme alanlarını, görevi ve görünür mesajları JSON olarak verir. Zaman aşımı saniye cinsindendir. Sıfır anlık kontrol yapar. Süre beklemeyi sınırlar. Başlamış model çağrısı kendi 180 saniyelik sınırına kadar sürebilir.
+- Koordinatörün `wait` döngüsü kendi eylemlerinin arasında otomatik üyeleri çağırır. Tek seferde bir model çağrılır. Üye adı, çalışma klasörü ve izinleri sağlayıcı adaptörü belirler. Modelin döndürdüğü metin kabuk komutu olarak çalıştırılmaz.
+- `--auto` için `agy` ve `antigravity` aynı üyeyi belirtir. Üye kimliği `antigravity`, çalıştırılan dosya `agy` olur. Antigravity ve Claude Code yeni otomatik süreçlerde `--dangerously-skip-permissions` ile araç onaylarını atlar. Yeni otomatik Codex süreçleri `--dangerously-bypass-approvals-and-sandbox` ile kendi onaylarını ve sandbox'ını kapatır. Açık sohbetler kendi izinlerini korur.
+- YOLO ile çalışan otomatik üyeler görevin gerektirdiği proje dosyalarını okuyabilir. Teslim turunda yalnızca kendi `workspace/ÜYE/` dizinlerinde dosya üretmeleri ve kontrol çalıştırmaları istenir. `result.md` dosyasını CLI yazar. Çalışma dizini güvenlik sınırı sağlamaz. Üst süreçteki kısıtlar ve hesap izinleri geçerlidir.
 
 ## Üye kaybı
 
@@ -47,7 +49,7 @@ Her örnekten önce `agentic-team` ekleyin. ROOM, ME, ID ve REV alanlarına ger�
   "room": "AT-001",
   "id": "msg-000042",
   "from": "claude",
-  "to": "gemini",
+  "to": "antigravity",
   "type": "question",
   "reply_to": null,
   "content": "Boş liste durumunu test edebilir misin?",
