@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import os
 import re
 import tempfile
@@ -14,6 +15,18 @@ from .adapters import YOLO_PROVIDERS
 from .protocol import ProtocolError, Round, body, member_id, require
 
 JOIN_DELAY = 60
+
+
+def valid_time(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def retire_auto(state, name):
+    """A skipped or manually claimed seat can no longer launch a CLI."""
+    for field in ("auto", "yolo"):
+        if name in state[field]:
+            state[field].remove(name)
+    state["failures"].pop(name, None)
 
 
 def safe(path):
@@ -131,7 +144,8 @@ class Room:
             state.setdefault("join_timeout", JOIN_DELAY)
             yolo = state.setdefault("yolo", [])
             require(
-                state["version"] == 1
+                type(state["version"]) is int
+                and state["version"] == 1
                 and state["room"] == self.path.name
                 and isinstance(members, list)
                 and members
@@ -145,17 +159,19 @@ class Room:
                 and set(yolo) <= set(auto) & YOLO_PROVIDERS
                 and isinstance(state["failures"], dict)
                 and state["failures"].keys() <= set(auto)
-                and isinstance(state["last_join"], (float, int))
+                and valid_time(state["last_join"])
                 and type(state["join_timeout"]) is int
                 and 1 <= state["join_timeout"] <= 86400
                 and type(state["epoch"]) is int
+                and state["epoch"] >= 0
                 and type(state["message_count"]) is int
+                and state["message_count"] >= 0
                 and type(state["started"]) is bool
                 and type(state["paused"]) is bool
                 and (not state["started"] or len(members) >= 2),
                 "Invalid roster or room state",
             )
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise ProtocolError("Invalid room.json") from exc
         return state
 
@@ -166,13 +182,22 @@ class Room:
             try:
                 message = json.loads(safe(p).read_text(encoding="utf-8"))
                 require(message["id"] == p.stem, "Filename mismatch")
+                require(type(message["version"]) is int, "Invalid version")
+                require(valid_time(message["timestamp"]), "Invalid message timestamp")
                 current.restore(message)
-            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
                 raise ProtocolError(f"Invalid room message: {p.name}") from exc
         require(len(current.messages) >= state["message_count"], "Missing published message")
         # A skip message can survive a crash before the failure map is saved.
         for skipped in current.skipped:
-            state["failures"].pop(skipped, None)
+            retire_auto(state, skipped)
         current.state = state
         return current
 
@@ -181,9 +206,7 @@ class Room:
         # after its derived files are ready.
         if len(r.messages) != r.state["message_count"]:
             return True
-        if r.phase != "complete":
-            return False
-        outputs = [self.path / "result.md"]
+        outputs = [self.path / "result.md"] if r.phase == "complete" else []
         outputs.extend(self.path / "decisions" / f"v{i}.json" for i in range(1, r.revision + 1))
         outputs.extend(
             self.path / "workspace" / name / "result.md" for name in r.submitted("result")
@@ -208,6 +231,12 @@ class Room:
             current = self.load_round(state)
             yield current
             if read_only:
+                return
+            if state["epoch"] != original["epoch"]:
+                # Persist stop independently of missing or conflicting artifacts.
+                # Keep the checkpoint count so later recovery can replay any gaps.
+                state["phase"] = current.phase
+                save(meta, state)
                 return
             repair = self.needs_recovery(current)
             state["phase"] = current.phase
@@ -236,6 +265,8 @@ class Room:
             output = safe(self.workspace(name) / "result.md")
             if not output.exists():
                 save(output, message["content"] + "\n")
+            else:
+                require(output.is_file(), f"Conflicting delivery. Move {output} before retrying.")
         if r.phase == "complete":
             final = r.messages[-1]
             lines = [f"# {self.path.name}", self.task(), "## Decision", r.drafts[-1]["content"]]
@@ -273,11 +304,8 @@ class Room:
         with self.transaction() as r:
             # A failed automatic seat can be resumed by that same client in its
             # open conversation without adding a member or changing the quorum.
-            if name in r.state["failures"] and r.phase not in ("stopped", "blocked", "complete"):
-                r.state["auto"].remove(name)
-                if name in r.state["yolo"]:
-                    r.state["yolo"].remove(name)
-                del r.state["failures"][name]
+            if name in r.state["failures"] and r.phase not in ("blocked", "complete"):
+                retire_auto(r.state, name)
                 return
             require(name not in r.members, "Already a member; use wait or resume")
             require(r.phase == "join", "Roster frozen or room stopped")
@@ -311,9 +339,13 @@ class Room:
     def human(r, name):
         require(name in r.members and name not in r.state["auto"], "Expected a manual member")
 
-    def post(self, name, kind, content, **fields):
+    def post(self, name, kind, content, *, epoch=None, **fields):
         with self.transaction() as r:
             self.human(r, name)
+            require(
+                epoch is None or epoch == r.state["epoch"],
+                "Stale turn. Run wait again and pass its current --epoch value.",
+            )
             return self.publish(r, name, kind, content, **fields)
 
     def publish(self, r, name, kind, content, **fields):
@@ -326,7 +358,7 @@ class Room:
         save(safe(self.path / "messages") / (msg["id"] + ".json"), msg)
         r.record(msg)
         if kind == "skip":
-            r.state["failures"].pop(msg["member"], None)
+            retire_auto(r.state, msg["member"])
         return msg
 
     def status(self):

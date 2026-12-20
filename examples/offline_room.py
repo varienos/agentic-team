@@ -20,7 +20,7 @@ def demonstrate(project: Path) -> str:
         if turn["action"] != kind:
             raise RuntimeError(f"Expected {kind}, received {turn['action']}")
         reply = ["--reply-to", turn["reply_to"]] if turn["reply_to"] else []
-        cli("send", room, kind, content, "--as", member, *reply)
+        cli("send", room, kind, content, "--as", member, "--epoch", str(turn["epoch"]), *reply)
 
     send("lead", "proposal", "Keep the first row for each ID.")
     send("tester", "proposal", "Return a warning for each repeated ID.")

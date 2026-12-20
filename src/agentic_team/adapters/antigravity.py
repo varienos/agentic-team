@@ -24,7 +24,12 @@ def answer(stdout: str) -> str:
         if not line.strip():
             continue
         event = json.loads(line)
-        if not isinstance(event, dict) or result is not None or event.get("event") == "error":
+        if (
+            not isinstance(event, dict)
+            or result is not None
+            or event.get("event") == "error"
+            or event.get("error")
+        ):
             raise ValueError("Invalid Antigravity event stream")
         if event.get("event") == "result":
             result = event.get("result")

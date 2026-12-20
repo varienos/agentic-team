@@ -70,6 +70,11 @@ def install_skills(home: Path | None = None) -> list[Path]:
     # Check all destinations before making even the first change.
     destinations = {}
     for path, client in targets.items():
+        # Check from the outside in so a loop or non-directory stops the
+        # installation before resolving descendants or touching earlier clients.
+        for ancestor in reversed(path.parents):
+            if (ancestor.is_symlink() or ancestor.exists()) and not ancestor.is_dir():
+                raise ValueError(f"Refusing unsafe skill path: {path}")
         parent = path.parent.resolve()
         if (
             not parent.is_relative_to(home)
@@ -96,8 +101,9 @@ def install_skills(home: Path | None = None) -> list[Path]:
         pending[path] = (old, content)
 
     legacy = _legacy_command(home)
-    for path, (old, content) in pending.items():
+    for path in pending:
         path.parent.mkdir(parents=True, exist_ok=True)
+    for path, (old, content) in pending.items():
         with TemporaryDirectory(dir=path.parent) as tmp:
             staged = Path(tmp) / path.name
             staged.write_text(content, encoding="utf-8")

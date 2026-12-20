@@ -123,7 +123,7 @@ def test_mixed_no_impersonation_and_failure_resume(tmp_path, monkeypatch):
     room.control("host", "go")
     calls = []
 
-    def fake(name, prompt, cwd, *, yolo):
+    def fake(name, prompt, cwd, *, yolo, cancelled):
         calls.append(name)
         if calls == ["codex"]:
             raise adapters.AdapterError("offline")
@@ -150,7 +150,7 @@ def test_stop_during_inference_discards_stale_response(tmp_path, monkeypatch):
     room.post("host", "proposal", "A")
     started, release = Event(), Event()
 
-    def fake(*args, yolo):
+    def fake(*args, yolo, cancelled):
         started.set()
         assert release.wait(5)
         return "stale"
@@ -174,10 +174,10 @@ def test_bad_vote_is_not_approval_and_resume_retries_only_it(cli, tmp_path, monk
     assert cli("wait", room)["action"] == "draft"
     cli("draft", room, "1", "A", "--assign", "claude", "A", "--assign", "codex", "B")
     cli("vote", room, "1", "yes", "ok")
-    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: "yes or no?")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo, cancelled: "yes or no?")
     assert cli("wait", room)["action"] == "error"
     assert Room(tmp_path, room).status()["ballots"][0]["votes"] == {"codex": "yes"}
-    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: "YES\nok")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo, cancelled: "YES\nok")
     cli("resume", room)
     assert cli("wait", room)["action"] == "result"
     assert len(list((tmp_path / ".agentic-team" / room / "messages").glob("msg-*.json"))) == 7
@@ -188,7 +188,7 @@ def test_failed_cli_can_rejoin_manually_without_extra_vote(tmp_path, monkeypatch
     room.control("host", "go")
     room.post("host", "proposal", "A")
 
-    def offline(*args, yolo):
+    def offline(*args, yolo, cancelled):
         raise adapters.AdapterError("login required")
 
     monkeypatch.setattr(adapters, "invoke", offline)
@@ -222,7 +222,7 @@ def executing(tmp_path, monkeypatch):
     room.join("manual")
     room.control("host", "go")
     responses = iter(["proposal", "review", "YES\nOK"])
-    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo: next(responses))
+    monkeypatch.setattr(adapters, "invoke", lambda *_, yolo, cancelled: next(responses))
     for name in ("host", "manual"):
         room.post(name, "proposal", "idea")
     run_one(room, "host")
@@ -246,7 +246,7 @@ def test_incoming_question_preserves_inflight_work(executing, monkeypatch):
     room = executing
     calls = []
 
-    def invoke(name, prompt, cwd, *, yolo):
+    def invoke(name, prompt, cwd, *, yolo, cancelled):
         action = json.loads(prompt.split("ROOM DATA:\n", 1)[1])["action"]
         calls.append(action)
         if action == "result":
@@ -267,7 +267,7 @@ def test_automatic_question_queues_behind_private_question(executing, monkeypatc
     room = executing
     first = room.post("manual", "question", "private", to="host")
 
-    def invoke(name, prompt, cwd, *, yolo):
+    def invoke(name, prompt, cwd, *, yolo, cancelled):
         assert "private" not in [
             m["content"] for m in json.loads(prompt.split("ROOM DATA:\n", 1)[1])["messages"]
         ]
@@ -290,7 +290,7 @@ def test_unicode_error_stops_repeated_provider_calls(tmp_path, monkeypatch):
     room.post("host", "proposal", "idea")
     calls = []
 
-    def invoke(*args, yolo):
+    def invoke(*args, yolo, cancelled):
         calls.append(True)
         return "\ud83d"
 
@@ -389,7 +389,7 @@ def test_skip_offline_automatic_member_through_cli(cli, tmp_path, monkeypatch):
     cli("send", room_id, "proposal", "plan")
     room.post("peer", "proposal", "peer plan")
 
-    def offline(*args, yolo):
+    def offline(*args, yolo, cancelled):
         raise adapters.AdapterError("offline")
 
     monkeypatch.setattr(adapters, "invoke", offline)
@@ -452,3 +452,165 @@ else:
     run_one(room, "host")
     assert not room.status()["failures"]
     assert room.status()["actions"][member] == "wait"
+
+
+def test_claude_error_is_never_an_approval(cli, fake, tmp_path):
+    room_id = cli("start", "--auto", "claude", "Decide")["room"]
+    cli("go", room_id)
+    cli("send", room_id, "proposal", "A")
+    cli("send", room_id, "discussion", "ok", "--reply-to", cli("wait", room_id)["reply_to"])
+    assert cli("wait", room_id)["action"] == "draft"
+    cli("draft", room_id, "1", "A", "--assign", "claude", "A", "--assign", "codex", "B")
+    cli("vote", room_id, "1", "yes", "ok")
+    response = json.dumps({"type": "error", "result": "YES\nsynthetic failure"})
+    fake("claude", f"print({response!r})")
+    result = cli("wait", room_id)
+    assert result["action"] == "error"
+    assert "synthetic" not in str(result)
+    ballot = Room(tmp_path, room_id).status()["ballots"][0]
+    assert ballot["votes"] == {"codex": "yes"} and not ballot["approved"]
+
+
+def test_stop_allows_taking_over_a_failed_seat_before_resume(cli, fake, tmp_path):
+    room_id = cli("start", "--auto", "claude", "test")["room"]
+    room = Room(tmp_path, room_id)
+    cli("go", room_id)
+    cli("send", room_id, "proposal", "idea")
+    fake("claude", "raise SystemExit(1)")
+    assert cli("wait", room_id)["action"] == "error"
+    cli("stop", room_id)
+    room.join("claude")
+    paused = room.status()
+    assert paused["phase"] == "stopped"
+    assert paused["auto"] == paused["yolo"] == [] and not paused["failures"]
+    cli("resume", room_id)
+    assert wait(room, "claude", 0)["action"] == "proposal"
+
+
+def test_auto_requires_an_explicit_flag_and_keeps_each_invitation(cli):
+    with pytest.raises(SystemExit):
+        cli("start", "--au", "claude", "test")
+    room = cli("start", "--auto", "claude", "--auto", "agy", "test")
+    assert room["members"] == ["codex", "claude", "antigravity"]
+    assert room["auto"] == room["yolo"] == ["claude", "antigravity"]
+
+
+def test_expired_poll_returns_failed_provider_before_another_turn(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "host", "test", ["codex", "claude"])
+    room.control("host", "go")
+    room.post("host", "proposal", "A")
+    now = 0
+    monkeypatch.setattr("agentic_team.driver.time.monotonic", lambda: now)
+
+    def fail(name, *args, **kwargs):
+        nonlocal now
+        assert name == "codex"
+        now = 2
+        raise adapters.AdapterError("offline")
+
+    monkeypatch.setattr(adapters, "invoke", fail)
+    response = wait(room, "host", 1)
+    assert response["action"] == "error" and response["failures"] == {"codex": "offline"}
+
+
+def test_paused_wait_never_restarts_an_automatic_turn_on_quick_resume(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "host", "test", ["codex"])
+    room.control("host", "go")
+    room.post("host", "proposal", "A")
+    calls = []
+
+    def pause(name, *args, **kwargs):
+        calls.append(name)
+        if len(calls) == 1:
+            room.control("host", "stop")
+            room.control("host", "resume")
+        return "stale"
+
+    monkeypatch.setattr(adapters, "invoke", pause)
+    assert wait(room, "host", 2)["action"] == "stopped"
+    assert calls == ["codex"]
+    assert room.status()["message_count"] == 1
+
+
+def test_question_for_departed_member_replans_without_failure(executing, monkeypatch):
+    room = executing
+    calls = []
+
+    def invoke(name, prompt, cwd, **kwargs):
+        calls.append(name)
+        if len(calls) == 1:
+            room.post("host", "skip", "gone", member="manual")
+            return "QUESTION manual\nWhat should I do?"
+        assert json.loads(prompt.split("ROOM DATA:\n", 1)[1])["active"] == ["host", "claude"]
+        return "replanned"
+
+    monkeypatch.setattr(adapters, "invoke", invoke)
+    run_one(room, "host")
+    assert not room.status()["failures"]
+    run_one(room, "host")
+    assert calls == ["claude", "claude"]
+    assert (room.workspace("claude") / "result.md").read_text().strip() == "replanned"
+
+
+@pytest.mark.parametrize("operation", ["stop", "skip"])
+def test_control_stops_inflight_provider_group(tmp_path, fake, operation):
+    room = Room.create(tmp_path, "host", "test", ["codex"])
+    room.join("manual")
+    room.control("host", "go")
+    marker = room.workspace("codex") / "active"
+    fake(
+        "codex",
+        """
+import fcntl, time
+with open("active", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    print("running", file=lock, flush=True)
+    time.sleep(4)
+    open("late-write", "w").close()
+""",
+    )
+    with ThreadPoolExecutor() as pool:
+        turn = pool.submit(run_one, room, "host")
+        for _ in range(200):
+            if marker.is_file() and marker.read_text():
+                break
+            time.sleep(0.02)
+        assert marker.read_text()
+        if operation == "stop":
+            room.control("host", "stop")
+        else:
+            room.post("host", "skip", "unavailable", member="codex")
+            assert room.status()["auto"] == room.status()["yolo"] == []
+        turn.result(timeout=2)
+    assert not (marker.parent / "late-write").exists()
+    with marker.open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert not room.status()["failures"]
+    assert room.status()["message_count"] == (0 if operation == "stop" else 1)
+
+
+def test_pre_pause_vote_cannot_approve_a_resumed_room(cli, tmp_path):
+    room_id = cli("start", "Review")["room"]
+    room = Room(tmp_path, room_id)
+    room.join("tester")
+    cli("go", room_id)
+    first = cli("send", room_id, "proposal", "A")
+    second = room.post("tester", "proposal", "B")
+    cli("send", room_id, "discussion", "ok", "--reply-to", second["id"])
+    room.post("tester", "discussion", "ok", reply_to=first["id"])
+    cli("draft", room_id, "1", "Plan", "--assign", "codex", "A", "--assign", "tester", "B")
+    room.post("tester", "vote", "ok", choice="yes", revision=1)
+    vote = ("vote", room_id, "1", "yes", "approved")
+    previous = cli("wait", room_id)
+    cli("stop", room_id)
+    cli("resume", room_id)
+    current = cli("wait", room_id)
+    assert previous["action"] == current["action"] == "vote"
+    assert previous["epoch"] < current["epoch"]
+    with pytest.raises(ProtocolError, match="Stale turn"):
+        cli(*vote, "--epoch", str(previous["epoch"]))
+    with pytest.raises(ProtocolError, match="Stale turn"):
+        cli(*vote)
+    assert room.status()["ballots"][0]["votes"] == {"tester": "yes"}
+    cli(*vote, "--epoch", str(current["epoch"]))
+    assert room.status()["phase"] == "execute"

@@ -5,6 +5,8 @@ import os
 import shutil
 import signal
 import subprocess
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import antigravity, claude, codex
@@ -40,7 +42,15 @@ def _exit_hint(name: str, stdout: bytes) -> str:
     return "Check CLI access and login."
 
 
-def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180, *, yolo: bool = True) -> str:
+def invoke(
+    name: str,
+    prompt: str,
+    cwd: Path,
+    timeout: float = 180,
+    *,
+    yolo: bool = True,
+    cancelled: Callable[[], bool] | None = None,
+) -> str:
     """Run a single turn; the calling protocol interprets the answer."""
     executable = _executable(name)
     if not math.isfinite(timeout) or timeout <= 0:
@@ -52,17 +62,29 @@ def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180, *, yolo: boo
     if not args:
         raise AdapterError("No automatic tool permissions recorded for this member")
     stdin = antigravity.request(prompt) if client is antigravity else prompt.encode("utf-8")
+    if cancelled is not None and cancelled():
+        raise AdapterError("Automatic turn cancelled")
     try:
-        with subprocess.Popen(
-            [executable, *args],
-            cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        ) as process:
+        with (
+            subprocess.Popen(
+                [executable, *args],
+                cwd=cwd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            ) as process,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
             try:
-                stdout, _ = process.communicate(stdin, timeout=timeout)
+                # Keep one uninterrupted pipe exchange, including for prompts larger
+                # than the pipe buffer. The caller monitors room control changes.
+                exchange = pool.submit(process.communicate, stdin, timeout=timeout)
+                if cancelled is not None:
+                    while not wait([exchange], timeout=0.2).done:
+                        if cancelled():
+                            raise AdapterError("Automatic turn cancelled")
+                stdout, _ = exchange.result()
             except BaseException:
                 # A CLI may have launched helpers which also hold open stdout.
                 try:
@@ -79,7 +101,7 @@ def invoke(name: str, prompt: str, cwd: Path, timeout: float = 180, *, yolo: boo
         raise AdapterError(f"{name} CLI exited with code {process.returncode}. {hint}")
     try:
         text = client.answer(stdout.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise AdapterError(f"{name} CLI returned an error or invalid response") from None
     if not isinstance(text, str) or not text.strip():
         raise AdapterError(f"{name} CLI returned no final answer")

@@ -25,6 +25,7 @@ def context(room, r, name):
         room=r.state["room"],
         member=name,
         coordinator=r.host,
+        epoch=r.state["epoch"],
         phase=r.phase,
         members=r.members,
         active=r.active,
@@ -97,21 +98,32 @@ def pending_auto(r):
     )
 
 
-def run_one(room, host):
+def run_one(room, host, expected_epoch=None):
     # Claim a single inference separately from the message lock. Other members may
     # keep working, send a question, or stop the room while the model is running.
     with locked(room.path / ".driver.lock", blocking=False):
         with room.transaction() as r:
             require(host == r.host, "Only the coordinator drives automatic members")
+            if expected_epoch is not None and r.state["epoch"] != expected_epoch:
+                return
             name = pending_auto(r)
             if name is None:
                 return
             turn, epoch = r.turn(name), r.state["epoch"]
             data = context(room, r, name)
             yolo = name in r.state["yolo"]
+
+        def cancelled():
+            # room.json is atomically replaced. Avoid replaying the entire log
+            # while waiting for one subprocess to finish.
+            state = room.read_state(room.path / "room.json")
+            return state["epoch"] != epoch or name not in state["auto"]
+
         error = None
         try:
-            output = adapters.invoke(name, prompt(data, yolo=yolo), room.workspace(name), yolo=yolo)
+            output = adapters.invoke(
+                name, prompt(data, yolo=yolo), room.workspace(name), yolo=yolo, cancelled=cancelled
+            )
             kind, text, fields = interpret(data, output)
         except (adapters.AdapterError, ProtocolError) as exc:
             error = str(exc)
@@ -121,6 +133,13 @@ def run_one(room, host):
             if epoch != r.state["epoch"] or (turn != current and not interrupted):
                 return
             if error is None:
+                if (
+                    kind == "question"
+                    and fields["to"] in data["active"]
+                    and fields["to"] in r.skipped
+                ):
+                    # The recipient left during generation. Replan from the updated roster.
+                    return
                 try:
                     room.publish(r, name, kind, text, **fields)
                 except ProtocolError as exc:
@@ -131,26 +150,32 @@ def run_one(room, host):
 
 def wait(room, name, timeout, *, poll=0.5):
     deadline = time.monotonic() + timeout
+    epoch = None
     while True:
         with room.transaction() as r:
             room.human(r, name)
+            if epoch is None:
+                epoch = r.state["epoch"]
+            elif epoch != r.state["epoch"]:
+                return {"action": "stopped", "room": r.state["room"]}
             if r.turn(name).action != "wait":
                 return context(room, r, name)
             drive = name == r.host and pending_auto(r)
-            if not drive and name == r.host and r.state["failures"]:
-                return {"action": "error", "failures": r.state["failures"], "room": r.state["room"]}
             left = deadline - time.monotonic()
+            if (not drive or left <= 0) and name == r.host and r.state["failures"]:
+                return {"action": "error", "failures": r.state["failures"], "room": r.state["room"]}
             if left <= 0:
                 return {
                     "action": "wait",
                     "room": r.state["room"],
                     "phase": r.phase,
+                    "epoch": epoch,
                     "message_count": len(r.messages),
                     "actions": {n: r.turn(n).action for n in r.members},
                 }
         if drive:
             try:
-                run_one(room, name)
+                run_one(room, name, expected_epoch=epoch)
                 continue
             except BlockingIOError:
                 pass

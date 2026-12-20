@@ -429,3 +429,70 @@ def test_configurable_mixed_room_join_window(tmp_path, monkeypatch):
         room.join("antigravity")
     with pytest.raises(ProtocolError, match="frozen"):
         room.join("other")
+
+
+def test_recover_active_room_without_repeating_delivery(approved):
+    approved.post("codex", "result", "accepted")
+    original = approved.status()
+    assert original["phase"] == "execute"
+    outputs = [approved.path / "decisions/v1.json", approved.workspace("codex") / "result.md"]
+    contents = [path.read_bytes() for path in outputs]
+    for path in outputs:
+        path.unlink()
+    assert approved.status()["phase"] == "recovery"
+    assert all(not path.exists() for path in outputs)
+    approved.control("codex", "resume")
+    assert [path.read_bytes() for path in outputs] == contents
+    assert approved.status() == original
+
+
+def test_recover_blocked_room_decision(room):
+    _debate(room, ["codex", "claude"])
+    for revision in (1, 2):
+        _draft(room, revision)
+        room.post("codex", "close", "no votes", revision=revision)
+    decision = room.path / "decisions/v2.json"
+    original = decision.read_bytes()
+    decision.unlink()
+    assert room.status()["phase"] == "recovery"
+    room.control("codex", "resume")
+    assert room.status()["phase"] == "blocked"
+    assert decision.read_bytes() == original
+
+
+def test_conflicting_directory_during_recovery_has_a_clear_error(approved):
+    approved.post("codex", "result", "accepted")
+    output = approved.workspace("codex") / "result.md"
+    output.unlink()
+    output.mkdir()
+    assert approved.status()["phase"] == "recovery"
+    approved.control("codex", "stop")
+    assert approved.status()["paused"]
+    with pytest.raises(ProtocolError, match="Conflicting delivery"):
+        approved.control("codex", "resume")
+    assert approved.status()["paused"]
+    assert output.is_dir()
+    output.rename(output.with_name("backup"))
+    approved.control("codex", "resume")
+    assert output.read_text().strip() == "accepted"
+
+
+@pytest.mark.parametrize("change", [{"timestamp": None}, {"timestamp": {}}, {"version": True}])
+def test_replay_rejects_invalid_message_metadata(room, change):
+    room.join("peer")
+    room.control("codex", "go")
+    msg = room.post("codex", "proposal", "test")
+    path = room.path / "messages" / (msg["id"] + ".json")
+    path.write_text(json.dumps({**msg, **change}))
+    with pytest.raises(ProtocolError, match="Invalid room message"):
+        room.status()
+
+
+@pytest.mark.parametrize(
+    "field, value", [("last_join", float("inf")), ("version", True), ("epoch", -1)]
+)
+def test_invalid_room_fields_do_not_escape_as_json(room, field, value):
+    meta = room.path / "room.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), field: value}))
+    with pytest.raises(ProtocolError, match="room.json"):
+        room.status()

@@ -138,3 +138,21 @@ def test_legacy_backup_conflict_stops_before_install(home):
         install.install_skills(home)
     assert path.read_text() == old and backup.read_text() == "mine"
     assert not (home / ".agents").exists()
+
+
+def test_invalid_skill_parent_fails_before_first_write(home):
+    config = home / ".gemini/config"
+    config.parent.mkdir(parents=True)
+    config.write_text("custom")
+    with pytest.raises(ValueError, match="unsafe"):
+        install.install_skills(home)
+    assert config.read_text() == "custom"
+    assert not (home / ".agents").exists() and not (home / ".claude").exists()
+
+
+def test_looping_parent_symlink_stops_before_first_write(home):
+    home.mkdir()
+    (home / ".claude").symlink_to(".claude", target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe"):
+        install.install_skills(home)
+    assert not (home / ".agents").exists()

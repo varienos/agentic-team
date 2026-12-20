@@ -43,17 +43,24 @@ def parser():
             child.add_argument("room", metavar="AT-NNN")
         if cmd != "status":
             child.add_argument("--as", dest="member", required=True, help="Your member ID")
+        if cmd in ("send", "draft", "vote", "finish"):
+            child.add_argument(
+                "--epoch", type=int, default=0, help="Epoch from wait (required after a pause)"
+            )
         if text:
             child.add_argument("content", nargs="?", help="Text, or read stdin if omitted")
         return child
 
     start = sub("start", "Open a room with a task", text=True)
+    # Inviting a CLI enables unattended tool use. Require the complete flag.
+    start.allow_abbrev = False
     start.add_argument(
         "--join-timeout", type=int, default=JOIN_DELAY, help="Seconds after last join (default 60)"
     )
     start.add_argument(
         "--auto",
-        default="",
+        action="append",
+        default=[],
         metavar="PEER[,PEER...]",
         help="Run claude, antigravity (agy) or codex in YOLO mode. This also disables the Codex sandbox.",
     )
@@ -114,7 +121,7 @@ def dispatch(args):
     if cmd == "install":
         return {"installed": [str(p) for p in install_skills()]}
     if cmd == "start":
-        auto = [name.strip() for name in args.auto.split(",")] if args.auto else []
+        auto = [name.strip() for group in args.auto for name in group.split(",")]
         auto = ["antigravity" if name == "agy" else name for name in auto]
         for provider in auto:
             adapters.check_provider(provider)
@@ -135,19 +142,33 @@ def dispatch(args):
     elif cmd == "skip":
         room.post(name, "skip", content(args), member=args.peer)
     elif cmd == "send":
-        return room.post(name, args.kind, content(args), to=args.to, reply_to=args.reply_to)
+        return room.post(
+            name, args.kind, content(args), epoch=args.epoch, to=args.to, reply_to=args.reply_to
+        )
     elif cmd == "draft":
         assignments = dict(args.assign)
         require(len(assignments) == len(args.assign), "Duplicate assignment")
         return room.post(
-            name, "assignment", content(args), revision=args.revision, assignments=assignments
+            name,
+            "assignment",
+            content(args),
+            epoch=args.epoch,
+            revision=args.revision,
+            assignments=assignments,
         )
     elif cmd == "vote":
-        return room.post(name, "vote", content(args), revision=args.revision, choice=args.choice)
+        return room.post(
+            name,
+            "vote",
+            content(args),
+            epoch=args.epoch,
+            revision=args.revision,
+            choice=args.choice,
+        )
     elif cmd == "close-vote":
         return room.post(name, "close", "Ballot closed by coordinator", revision=args.revision)
     elif cmd == "finish":
-        room.post(name, "final", content(args), evidence=args.evidence)
+        room.post(name, "final", content(args), epoch=args.epoch, evidence=args.evidence)
     return room.status()
 
 

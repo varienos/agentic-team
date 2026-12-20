@@ -20,7 +20,7 @@ Run automatic peers only in a disposable, externally isolated environment. Give 
 - Project and workspace boundaries rely on instructions. A provider process may access files, tools, environment variables and networks available to it. Review actual changes before integrating them.
 - Every room keeps its task, messages, votes and contributions on disk. The CLI filters messages by recipient. Local users with access to the files can still read them. The room's `.gitignore` helps prevent accidental commits. It provides no encryption and cannot remove previously tracked files.
 - Context goes to each participating provider under its own account and data policies. Omit secrets and unrelated personal information. Redact logs and examples before sharing.
-- Stopping a room discards late responses. It cannot undo tool calls or revoke data already sent. If a secret was exposed, revoke or rotate it and check the affected systems.
+- After a stop or skip, the driver terminates the affected local process group on its next check and discards late responses. Cancellation is asynchronous and detached tools can outlive that group. Cancellation cannot undo tool calls or revoke data already sent. If a secret was exposed, revoke or rotate it and check the affected systems.
 
 ## Report a vulnerability
 

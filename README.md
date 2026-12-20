@@ -59,7 +59,7 @@ Use **one** of these prompts in the starting chat. The project directory is the 
 | Claude Code | `/agentic-team --auto codex,antigravity Review the CSV importer and propose regression tests.` |
 | Antigravity | `/agentic-team --auto codex,claude Review the CSV importer and propose regression tests.` |
 
-Only the named teammates start automatically. `agy` is shorthand for `antigravity` in `--auto`. Automatic members count immediately. You can mix methods using `--auto agy --join-timeout 300` in Codex to give a Claude chat five minutes to join.
+Only the named teammates start automatically. Spell out `--auto` in full. Repeated flags combine the invitations. `agy` is shorthand for `antigravity` in `--auto`. Automatic members count immediately. You can mix methods using `--auto agy --join-timeout 300` in Codex to give a Claude chat five minutes to join.
 
 The coordinator's `wait` calls run one provider turn at a time. Each turn starts a new process with the room context. Your other open chats keep their history and permissions. Provider authentication, usage limits, billing and network access still apply. A room can make multiple requests per provider.
 
@@ -97,11 +97,11 @@ agentic-team --project /path/to/project status AT-001
 | Situation | Coordinator chat in Codex |
 | --- | --- |
 | Check whose turn it is, votes, errors and the `yolo` list | `$agentic-team status AT-001` |
-| Pause the room and discard late replies | `$agentic-team stop AT-001` |
+| Pause the room, cancel automatic turns and discard late replies | `$agentic-team stop AT-001` |
 | Continue after an interruption or repair missing reports | `$agentic-team resume AT-001` |
 | Permanently remove an unavailable member from future turns | `$agentic-team skip AT-001 claude Quota exhausted` |
 
-If an automatic call fails, fix login or connectivity and resume. Alternatively, use `join AT-001` in that client's open chat to take over its failed seat, then resume the coordinator. Use `skip` only when recovery is impractical. It preserves prior votes and requires the original majority to remain active.
+If an automatic call fails, fix login or connectivity and resume. Alternatively, use `join AT-001` in that client's open chat to take over its failed seat, then resume the coordinator. You can take over a failed seat while the room is paused. After a pause, the skill gets a fresh turn before submitting more work. Use `skip` only when recovery is impractical. It preserves prior votes and requires the original majority to remain active.
 
 For terminal automation, see the [protocol and CLI reference](PROTOCOL.md). For example, `agentic-team start --as lead "Review the CSV importer"` creates a room. The skill or another client must advance it.
 

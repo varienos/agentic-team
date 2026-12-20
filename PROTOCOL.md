@@ -33,18 +33,20 @@ agentic-team wait AT-001 --as lead --timeout 90
 
 A client repeatedly calls `wait`, handles the returned `action` and calls `wait` again. Use the returned `to`, `reply_to` and `revision` values. The CLI does not keep a background service running. A timeout of zero checks the current turn without starting an automatic call.
 
-In the table, prefix commands with `agentic-team`. Replace `ROOM`, `ME`, `PEER`, `ID` and `REV` with the actual values.
+**Use the epoch from the same turn.** Pass `--epoch N` to `send`, `draft`, `vote` and `finish`, where N is the `epoch` returned by `wait`. It defaults to zero and increases on every `stop`. After a pause, submissions without the current epoch fail. Discard stale replies and request a fresh turn before continuing.
+
+In the table, prefix commands with `agentic-team`. Replace `ROOM`, `ME`, `PEER`, `ID`, `REV` and `N` with the actual values.
 
 | Action | Response |
 | --- | --- |
-| `proposal` | `send ROOM proposal "Approach" --as ME` |
-| `discussion` | `send ROOM discussion "Critique" --reply-to ID --as ME` |
-| `draft` | `draft ROOM REV "Plan" --assign ME "Task" --assign PEER "Task" --as ME` |
-| `vote` | `vote ROOM REV yes "Reason" --as ME` or vote `no` |
-| `result` | `send ROOM result "Delivery and evidence" --as ME` |
-| `review` | `send ROOM review "Findings" --reply-to ID --as ME` |
-| `reply` | `send ROOM reply "Answer" --to PEER --reply-to ID --as ME` |
-| `finish` | `finish ROOM "Outcome" --evidence "Checks and limitations" --as ME` |
+| `proposal` | `send ROOM proposal "Approach" --as ME --epoch N` |
+| `discussion` | `send ROOM discussion "Critique" --reply-to ID --as ME --epoch N` |
+| `draft` | `draft ROOM REV "Plan" --assign ME "Task" --assign PEER "Task" --as ME --epoch N` |
+| `vote` | `vote ROOM REV yes "Reason" --as ME --epoch N` or vote `no` |
+| `result` | `send ROOM result "Delivery and evidence" --as ME --epoch N` |
+| `review` | `send ROOM review "Findings" --reply-to ID --as ME --epoch N` |
+| `reply` | `send ROOM reply "Answer" --to PEER --reply-to ID --as ME --epoch N` |
+| `finish` | `finish ROOM "Outcome" --evidence "Checks and limitations" --as ME --epoch N` |
 | `wait` | Poll again while the conversation is active. |
 | `error` | Inspect `failures` and recover the affected seat. |
 | `stopped`, `blocked`, `skipped`, `complete` | End this participant's loop. |
@@ -57,11 +59,11 @@ In the table, prefix commands with `agentic-team`. Replace `ROOM`, `ME`, `PEER`,
 4. **Execute.** Work under `workspace/ME/`. The CLI reserves `result.md` for the accepted delivery. Include enough detail in the message for peer review, even when you create extra artifacts.
 5. **Review.** Each submitted delivery needs a peer review. Reviews pass to the next available member in roster order. The coordinator integrates authorized work after reviews and submits the outcome and evidence. `complete` records that submission. Clients remain responsible for verifying the work.
 
-During discussion and execution, use `send ROOM question "Question" --to PEER --as ME` or `send ROOM progress "Update" --as ME [--to PEER]`. A sender may have one open question per recipient. Incoming questions are answered in order, including while the recipient is waiting for another reply. A result already in progress can be accepted before answering a newly arrived question.
+During discussion and execution, use `send ROOM question "Question" --to PEER --as ME --epoch N` or `send ROOM progress "Update" --as ME --epoch N [--to PEER]`. A sender may have one open question per recipient. Incoming questions are answered in order, including while the recipient is waiting for another reply. A result already in progress can be accepted before answering a newly arrived question.
 
 ### Automatic participants
 
-Only an explicit `start --auto claude,antigravity --as codex "Task"` or equivalent list registers automatic members. `agy` maps to the member ID `antigravity`. The coordinator must stay out of the list. Membership starts at room creation. The coordinator's `wait` drives one automatic turn at a time. Its polling timeout does not interrupt an ongoing provider call, which has a separate 180-second timeout.
+Only an explicit `start --auto claude,antigravity --as codex "Task"` or equivalent list registers automatic members. `agy` maps to the member ID `antigravity`. Use the full `--auto` flag. Repeating it combines the lists. Neither duplicates nor the coordinator may appear in the list. Membership starts at room creation. The coordinator's `wait` drives one automatic turn at a time. Its polling timeout does not interrupt an ongoing provider call, which has a separate 180-second timeout.
 
 **New automatic members run in YOLO mode.** Claude Code and Antigravity use `--dangerously-skip-permissions`. Codex uses `--dangerously-bypass-approvals-and-sandbox`. Older rooms without a `yolo` field retain their previous restrictions. See [Security](SECURITY.md) for the trust boundary.
 
@@ -69,10 +71,10 @@ Adapters start a process in the member's workspace and send context on stdin. A 
 
 ## Pause, recover or skip
 
-- **Pause.** `stop ROOM --as ME` pauses a room. A response arriving from an earlier turn is discarded. Commands already executed by a provider may have affected files or external services.
-- **Recover access.** Fix authentication or connectivity, then run `resume ROOM --as ME` as coordinator. To take over a failed automatic seat manually, use `join ROOM --as ME` with that exact member ID in an open chat. It leaves the `auto` and `yolo` lists and retains its votes.
-- **Skip permanently.** On explicit user request, the coordinator may run `skip ROOM PEER "Reason" --as ME` after the roster freezes. The original majority must remain active. Skipping preserves votes and deliveries, cancels affected questions and reassigns outstanding reviews. The report records the reason and any missing delivery. This cannot be undone.
-- **Repair files.** If `status` shows `recovery`, the coordinator runs `resume ROOM --as ME`. The log can restore missing decision files, accepted deliveries and the final report. Never resubmit an accepted message. An interrupted call that produced no committed message may be retried.
+- **Pause.** `stop ROOM --as ME` pauses a room. The driver ends the current automatic process group on its next cancellation check and discards late replies. A previous polling loop cannot restart an automatic turn after a quick resume. Commands already executed by a provider may have affected files or external services.
+- **Recover access.** Fix authentication or connectivity, then run `resume ROOM --as ME` as coordinator. To take over a failed automatic seat manually, use `join ROOM --as ME` with that exact member ID in an open chat. Take over before resuming, including while the room is paused. The seat leaves the `auto` and `yolo` lists and retains its votes.
+- **Skip permanently.** On explicit user request, the coordinator may run `skip ROOM PEER "Reason" --as ME` after the roster freezes. The original majority must remain active. Skipping cancels that seat's automatic turn, preserves votes and deliveries, cancels affected questions and reassigns outstanding reviews. The report records the reason and any missing delivery. This cannot be undone.
+- **Repair files.** If `status` shows `recovery`, the coordinator runs `resume ROOM --as ME`. The log can restore missing decision files and accepted deliveries in any phase, plus the final report after completion. Never resubmit an accepted message. An interrupted call that produced no committed message may be retried.
 - **Resolve a delivery conflict.** Move a conflicting `workspace/ME/result.md` aside before submission. Edits made after acceptance are preserved. The accepted message remains authoritative. When generating the report, the CLI links to the message if the local file differs. Extra artifacts cannot be reconstructed from the log.
 
 ## Storage and replay

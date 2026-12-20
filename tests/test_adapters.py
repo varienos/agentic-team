@@ -84,6 +84,8 @@ def test_claude_returns_only_terminal_result_event(fake, tmp_path):
 @pytest.mark.parametrize(
     ("name", "output"),
     [
+        ("claude", '{"type":"assistant","result":"private"}'),
+        ("claude", '{"type":"result","error":"failure","result":"private"}'),
         ("claude", '{"is_error":true,"result":"private"}'),
         ("claude", '{"subtype":"error_max_turns","result":"private"}'),
         ("claude", '["private"]'),
@@ -92,6 +94,10 @@ def test_claude_returns_only_terminal_result_event(fake, tmp_path):
         ("claude", '[{"type":"result","subtype":"success","is_error":true,"result":"private"}]'),
         ("antigravity", '{"error":{"message":"private"},"response":"private"}'),
         ("antigravity", "malformed private output"),
+        (
+            "antigravity",
+            '{"event":"result","error":"failure","result":{"status":"SUCCESS","response":"private"}}',
+        ),
         ("antigravity", '{"response":[]}'),
         ("antigravity", '{"event":"step_update","step_update":{"text_delta":"private"}}'),
         ("antigravity", '{"event":"result","result":{"status":"ERROR","response":"private"}}'),
@@ -218,3 +224,10 @@ def test_no_fallback_to_gemini_binary(fake, tmp_path):
         check_provider("antigravity")
     with pytest.raises(AdapterError, match="Unsupported"):
         check_provider("gemini")
+
+
+@pytest.mark.parametrize("provider", ["claude", "antigravity"])
+def test_deep_invalid_output_reports_a_safe_adapter_error(fake, tmp_path, provider):
+    fake(provider, """print("[" * 10000 + "]" * 10000)""")
+    with pytest.raises(AdapterError, match="invalid response"):
+        invoke(provider, "test", tmp_path)
