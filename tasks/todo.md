@@ -70,3 +70,13 @@ A ZIP of the exact tree committed as `fa470a9` passed the local test and package
 ### Review and verification
 
 Three independent reviews and local reproductions identified B15–B25. The [report](../docs/reviews/2026-12-20-5b60919.md) records the original findings. The [register](../docs/reviews/README.md) tracks the fixes and verification for `ab1083a`. The four Python versions each passed 111 tests and an isolated package installation. Local CLI checks used stand-ins for providers.
+
+## Long-running automatic turns
+
+- [x] Remove the default provider deadline while preserving explicit cancellation.
+- [x] Document how room polling and provider runtimes differ.
+- [x] Verify the installed CLI with a slow provider and the stop/resume tests.
+
+### Review and verification
+
+The new regression test caught the original 180-second deadline. Keep room polling independent from the time a provider needs to finish a turn. A local Antigravity stand-in slept for 185 seconds with a one-second polling interval. The installed CLI accepted its reply and advanced to discussion. A separate stop/resume check terminated the active process and accepted a fresh reply without removing the member. Python 3.11–3.14 each passed 112 tests. Ruff, package installation and generated skill checks passed.

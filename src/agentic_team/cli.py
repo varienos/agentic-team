@@ -73,7 +73,12 @@ def parser():
     sub("stop", "Pause the room")
     sub("resume", "Unpause or retry failed automatic turns")
     inbox = sub("wait", "Wait for your next turn, driving auto members as coordinator")
-    inbox.add_argument("--timeout", type=float, default=90, help="Polling seconds (default 90)")
+    inbox.add_argument(
+        "--timeout",
+        type=float,
+        default=90,
+        help="Room polling seconds (default 90). Active provider calls have no time limit.",
+    )
     send = sub("send", "Publish a contribution")
     send.add_argument(
         "kind",

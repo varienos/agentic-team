@@ -164,6 +164,21 @@ def test_known_errors_only_report_static_hints(fake, tmp_path, name, code, stdou
     assert "private" not in str(exc.value)
 
 
+def test_automatic_turn_has_no_default_deadline(fake, tmp_path, monkeypatch):
+    fake(
+        "antigravity",
+        """print('{"event":"result","result":{"status":"SUCCESS","response":"ok"}}')""",
+    )
+    communicate = subprocess.Popen.communicate
+
+    def check_deadline(process, input=None, timeout=None):
+        assert timeout is None
+        return communicate(process, input, timeout=timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", check_deadline)
+    assert invoke("antigravity", "prompt", tmp_path, cancelled=lambda: False) == "ok"
+
+
 def test_timeout_kills_process_group(fake, tmp_path):
     fake(
         "antigravity",

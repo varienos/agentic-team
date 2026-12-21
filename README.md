@@ -63,6 +63,8 @@ Only the named teammates start automatically. Spell out `--auto` in full. Repeat
 
 The coordinator's `wait` calls run one provider turn at a time. Each turn starts a new process with the room context. Your other open chats keep their history and permissions. Provider authentication, usage limits, billing and network access still apply. A room can make multiple requests per provider.
 
+An automatic turn can run for as long as the provider needs. The `wait --timeout` option controls room polling only. During a long call, use `agentic-team status AT-001` in another terminal to check progress. To cancel the call and pause the room, run `agentic-team stop AT-001 --as codex` with your room ID and coordinator name.
+
 > [!IMPORTANT]
 > A room directory separates contributions by convention. It provides no filesystem isolation. Providers can receive the task, messages, file contents and tool output. Read the [security guide](SECURITY.md) before using automatic peers.
 

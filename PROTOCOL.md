@@ -63,7 +63,9 @@ During discussion and execution, use `send ROOM question "Question" --to PEER --
 
 ### Automatic participants
 
-Only an explicit `start --auto claude,antigravity --as codex "Task"` or equivalent list registers automatic members. `agy` maps to the member ID `antigravity`. Use the full `--auto` flag. Repeating it combines the lists. Neither duplicates nor the coordinator may appear in the list. Membership starts at room creation. The coordinator's `wait` drives one automatic turn at a time. Its polling timeout does not interrupt an ongoing provider call, which has a separate 180-second timeout.
+Only an explicit `start --auto claude,antigravity --as codex "Task"` or equivalent list registers automatic members. `agy` maps to the member ID `antigravity`. Use the full `--auto` flag. Repeating it combines the lists. Neither duplicates nor the coordinator may appear in the list. Membership starts at room creation.
+
+The coordinator's `wait` drives one automatic turn at a time. The CLI sets no deadline on a provider call. A turn that starts before the polling deadline can finish after it. The driver records the reply or provider error before checking whether to start another turn. Use `status` from a second terminal to inspect the room or `stop` to interrupt a call. Provider and host limits still apply.
 
 **New automatic members run in YOLO mode.** Claude Code and Antigravity use `--dangerously-skip-permissions`. Codex uses `--dangerously-bypass-approvals-and-sandbox`. Older rooms without a `yolo` field retain their previous restrictions. See [Security](SECURITY.md) for the trust boundary.
 

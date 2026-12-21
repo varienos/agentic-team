@@ -46,14 +46,14 @@ def invoke(
     name: str,
     prompt: str,
     cwd: Path,
-    timeout: float = 180,
+    timeout: float | None = None,
     *,
     yolo: bool = True,
     cancelled: Callable[[], bool] | None = None,
 ) -> str:
-    """Run a single turn; the calling protocol interprets the answer."""
+    """Wait for a reply or cancellation unless the caller supplies a deadline."""
     executable = _executable(name)
-    if not math.isfinite(timeout) or timeout <= 0:
+    if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
         raise AdapterError("Timeout must be a positive finite number")
     if not prompt.strip():
         raise AdapterError("Prompt cannot be empty")
