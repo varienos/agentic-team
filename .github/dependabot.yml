@@ -12,6 +12,9 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    ignore:
+      # The build requirement is a compatibility floor. Raise it only when needed.
+      - dependency-name: hatchling
     groups:
       development:
         patterns: ["*"]
