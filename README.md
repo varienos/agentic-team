@@ -96,7 +96,7 @@ An automatic turn can run for as long as the provider needs. The `wait --timeout
 ## What happens in a room?
 
 ```mermaid
-flowchart LR
+flowchart TD
     propose["Independent proposals"] --> discuss["Critique a teammate"]
     discuss --> draft["Coordinator drafts a plan"]
     draft --> vote{"Majority vote"}
