@@ -1,23 +1,28 @@
 # agentic-team
 
+[![CI](https://github.com/varienos/agentic-team/actions/workflows/ci.yml/badge.svg)](https://github.com/varienos/agentic-team/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Give **Codex, Claude Code and Antigravity** one task in a shared project. Each agent proposes a solution independently, challenges a teammate's proposal and votes on a plan. The coordinator assigns work, collects peer reviews and records the outcome in a Markdown report.
 
 A local CLI manages the room. A skill in each chat follows the protocol. There is no background service or central API key. You can bring your existing chats into a room or let one chat launch the other CLIs.
+
+Use a room when a decision benefits from independent opinions, such as a design choice, a risky change or a second look at a fix. For a small edit, a single chat is faster and cheaper. Each automatic teammate starts at least five CLI sessions per room, one each to propose, critique, vote, deliver and review.
 
 > [!WARNING]
 > **`--auto` runs the invited CLIs in YOLO mode.** They can write files and execute commands without asking. Automatic Codex sessions also disable their own sandbox. Use a disposable, externally isolated environment with no unrelated secrets. For your normal chat permissions, use [manual join](#bring-your-own-chats).
 
 ## Install
 
-You need **macOS or Linux**, **Python 3.11+** and [uv](https://docs.astral.sh/uv/getting-started/installation/). From the root of this checkout, run the following in a terminal.
+You need **macOS or Linux**, **Python 3.11+** and [uv](https://docs.astral.sh/uv/getting-started/installation/). Run the following in a terminal.
 
 ```sh
+git clone https://github.com/varienos/agentic-team.git
+cd agentic-team
 uv tool install .
-agentic-team --version
 agentic-team install
 ```
 
-The first command installs the CLI. The last installs the skills for your user account. Run [`uv tool update-shell`](https://docs.astral.sh/uv/concepts/tools/) and open a new terminal if the executable is missing from `PATH`. Start a new chat if the skill does not appear.
+The third command installs the CLI. The last installs the skills for your user account. Run [`uv tool update-shell`](https://docs.astral.sh/uv/concepts/tools/) and open a new terminal if the executable is missing from `PATH`. Start a new chat if the skill does not appear.
 
 | Client | Skill in chat | Executable for `--auto` | Installed skill directory |
 | --- | --- | --- | --- |
@@ -29,7 +34,27 @@ Install and sign in to the clients you use separately. Antigravity uses the [Goo
 
 ### Try a room without a model account
 
-From this checkout, run `python3 examples/offline_room.py` after installing the CLI. It uses scripted participants in a temporary directory, takes a vote, completes the reviews and prints the final report. It makes no model calls and removes the temporary room on exit.
+From the checkout, run `python3 examples/offline_room.py` after installing the CLI. It uses scripted participants in a temporary directory, takes a vote, completes the reviews and prints the final report. It makes no model calls and removes the temporary room on exit. The report looks like this, shortened here.
+
+```markdown
+# AT-001
+How should we handle duplicate CSV rows?
+
+## Decision
+Keep the first row and report later duplicates.
+
+### v1 · 2 required
+- lead: yes
+- tester: yes
+
+**lead · review** The example checks both ordering and warning position.
+
+## Outcome
+Keep the first occurrence and warn on later rows.
+
+## Verification
+The team reviewed one example. No importer was changed or tested.
+```
 
 ## Bring your own chats
 
@@ -70,6 +95,18 @@ An automatic turn can run for as long as the provider needs. The `wait --timeout
 
 ## What happens in a room?
 
+```mermaid
+flowchart LR
+    propose["Independent proposals"] --> discuss["Critique a teammate"]
+    discuss --> draft["Coordinator drafts a plan"]
+    draft --> vote{"Majority vote"}
+    vote -- "Approved" --> deliver["Members deliver"]
+    vote -- "First rejection" --> draft
+    vote -- "Second rejection" --> blocked["Ask the user"]
+    deliver --> review["Peer reviews"]
+    review --> report["Final report"]
+```
+
 1. **Propose and discuss.** Proposals remain hidden through the CLI until everyone has contributed. Each member then reviews another proposal.
 2. **Decide.** The coordinator drafts a plan and assigns work. Approval requires a strict majority of the original roster. Two members need both votes. Three need two. After two failed drafts the team asks for new direction.
 3. **Deliver and review.** Members submit their work in separate directories. Each delivery gets a peer review. Only the coordinator integrates changes within the scope you authorized.
@@ -109,17 +146,31 @@ For terminal automation, see the [protocol and CLI reference](PROTOCOL.md). For 
 
 ## Update
 
-After updating this checkout, run both commands again.
+Run these commands from the checkout.
 
 ```sh
+git pull
 uv tool install --reinstall .
 agentic-team install
 ```
 
 The installer respects local edits. Move any customized skill to a safe location before replacing it. An unchanged Gemini CLI command from an older installation is preserved as `agentic-team.toml.disabled`. Existing rooms retain their recorded permissions.
 
+## Uninstall
+
+```sh
+uv tool uninstall agentic-team
+rm -r ~/.agents/skills/agentic-team ~/.claude/skills/agentic-team ~/.gemini/config/skills/agentic-team
+```
+
+Check the skill directories for your own edits first. Room history stays in each project's `.agentic-team/` directory until you delete it.
+
+## Project status
+
+This is an early release. Commands and room files may change between 0.x versions. Automatic Codex and Antigravity sessions have run against real accounts. A live room with all three providers has not been verified yet. The test suite covers that flow with local stand-ins. The [review register](docs/reviews/README.md) lists known findings and what each verification covered.
+
 ## Development
 
-See [Contributing](CONTRIBUTING.md) for the test and packaging checks. The runtime uses only the Python standard library. The project is available under the [MIT License](LICENSE).
+Report bugs and suggest changes in the [issue tracker](https://github.com/varienos/agentic-team/issues). Report vulnerabilities [privately](SECURITY.md#report-a-vulnerability). See [Contributing](CONTRIBUTING.md) for the test and packaging checks and the [code of conduct](CODE_OF_CONDUCT.md) for how we work together. The runtime uses only the Python standard library. The project is available under the [MIT License](LICENSE).
 
 The design draws on [agmsg](https://github.com/fujibee/agmsg), [Squad](https://github.com/mco-org/squad), [LLM Council](https://github.com/karpathy/llm-council) and [Agent Mail](https://github.com/Dicklesworthstone/mcp_agent_mail).

@@ -4,7 +4,7 @@ Keep the protocol small, the default workflow local and the Python runtime free 
 
 ## Development setup
 
-Use macOS or Linux with Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/). From a checkout, run the same checks as CI.
+Use macOS or Linux with Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/). Fork the repository, clone your fork and run the same checks as CI.
 
 ```sh
 uv sync --locked
@@ -32,6 +32,8 @@ To walk through the CLI flow, run `uv run --locked python examples/offline_room.
 Edit the canonical skill in `skills/agentic-team/`. The wheel includes a copy automatically. Running `agentic-team install` directly writes to your user account. Use the isolated package check to test installation.
 
 ## Before submitting
+
+Open an [issue](https://github.com/varienos/agentic-team/issues) first for a new provider or a protocol change. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 - Describe the problem and the smallest example that demonstrates it. Include a regression test for a fix.
 - Preserve replay of previously accepted messages and the permissions recorded in existing rooms. Test failure and recovery paths as well as successful turns.

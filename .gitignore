@@ -30,6 +30,11 @@ dist/
 coverage.xml
 htmlcov/
 
+# Personal agent settings
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
 # Editors, temporary files and operating systems
 .idea/
 .vscode/
@@ -37,5 +42,6 @@ htmlcov/
 *.swo
 *~
 *.log
+nohup.out
 .DS_Store
 Thumbs.db

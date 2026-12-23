@@ -8,13 +8,23 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 keywords = ["agents", "cli", "collaboration", "developer-tools"]
 classifiers = [
+  "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Operating System :: MacOS",
-  "Operating System :: POSIX",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Software Development",
 ]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/varienos/agentic-team"
+Issues = "https://github.com/varienos/agentic-team/issues"
+Security = "https://github.com/varienos/agentic-team/security/policy"
 
 [project.scripts]
 agentic-team = "agentic_team.cli:entrypoint"

@@ -1,0 +1,64 @@
+name: Bug report
+description: Something does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a vulnerability here. Follow the [security policy](https://github.com/varienos/agentic-team/security/policy).
+        Remove credentials, private task text and local paths. Never attach a real room archive.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence of commands, using synthetic data. Include the exit code.
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Room status
+      description: The relevant fields of `agentic-team status AT-NNN`, such as phase, actions and failures.
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `agentic-team --version`
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and Python version
+      placeholder: macOS 26, Python 3.13
+    validations:
+      required: true
+  - type: checkboxes
+    id: clients
+    attributes:
+      label: Clients involved
+      options:
+        - label: Codex
+        - label: Claude Code
+        - label: Antigravity
+        - label: Another client or the plain CLI
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How did the members join?
+      options:
+        - Manual join
+        - Automatic (--auto)
+        - Both
+        - Not applicable
+    validations:
+      required: true
