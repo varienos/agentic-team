@@ -1,8 +1,12 @@
 """Exercise public adapter calls using only disposable local executables."""
 
+import errno
 import fcntl
+import itertools
 import json
+import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -12,7 +16,7 @@ from agentic_team.adapters import PROVIDERS, AdapterError, check_provider, invok
 
 @pytest.mark.parametrize("name", PROVIDERS)
 def test_provider_stdio_and_permissions(fake, tmp_path, name):
-    prompt = 'Ödeme 🎉\n$(touch unexpected) --unsafe "quoted"'
+    prompt = 'Café 🎉\n$(touch unexpected) --unsafe "quoted"'
     output = '{"vote":"yes"}'
     fake(
         name,
@@ -167,16 +171,76 @@ def test_known_errors_only_report_static_hints(fake, tmp_path, name, code, stdou
 def test_automatic_turn_has_no_default_deadline(fake, tmp_path, monkeypatch):
     fake(
         "antigravity",
-        """print('{"event":"result","result":{"status":"SUCCESS","response":"ok"}}')""",
+        """
+import time
+time.sleep(0.5)
+print('{"event":"result","result":{"status":"SUCCESS","response":"ok"}}')""",
     )
-    communicate = subprocess.Popen.communicate
-
-    def check_deadline(process, input=None, timeout=None):
-        assert timeout is None
-        return communicate(process, input, timeout=timeout)
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", check_deadline)
+    # Every look at the clock jumps a day. Only a caller's deadline may matter.
+    days = itertools.count(step=86_400)
+    monkeypatch.setattr(time, "monotonic", lambda: next(days))
     assert invoke("antigravity", "prompt", tmp_path, cancelled=lambda: False) == "ok"
+
+
+def test_large_exchange_is_complete(fake, tmp_path):
+    fake("codex", "import sys; sys.stdout.write(sys.stdin.read()[::-1])")
+    prompt = "Café " + "x" * 2_000_000 + "!"
+    assert invoke("codex", prompt, tmp_path, cancelled=lambda: False) == prompt[::-1]
+
+
+# The helper keeps the provider's stdout open. It exits when the test is over.
+HELPER = """
+import pathlib, subprocess, sys
+subprocess.Popen(
+    [sys.executable, "-c", "import os, time\\n"
+     "while not os.path.exists('over'): time.sleep(0.05)"],
+    start_new_session={detached},
+)
+pathlib.Path("ready").touch()
+"""
+
+
+@pytest.fixture
+def over(tmp_path):
+    # Bound a regression to a slow failure instead of hanging the suite.
+    timer = threading.Timer(5, (tmp_path / "over").touch)
+    timer.start()
+    yield tmp_path / "over"
+    timer.cancel()
+    (tmp_path / "over").touch()
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_background_helper_does_not_delay_a_finished_turn(fake, tmp_path, over, detached):
+    fake("codex", HELPER.format(detached=detached) + "print('done')")
+    assert invoke("codex", "prompt", tmp_path, cancelled=lambda: False) == "done"
+    assert not over.exists()
+
+
+def test_detached_helper_does_not_delay_cancellation(fake, tmp_path, over):
+    fake("codex", HELPER.format(detached=True) + "import time; time.sleep(30)")
+    with pytest.raises(AdapterError, match="cancelled"):
+        invoke("codex", "prompt", tmp_path, cancelled=(tmp_path / "ready").exists)
+    assert not over.exists()
+
+
+def test_interrupt_survives_a_provider_that_just_exited(fake, tmp_path, monkeypatch):
+    fake("codex", "import time; time.sleep(5)")
+    killpg = os.killpg
+
+    def refuse(*args):
+        # macOS reports an exited but unreaped group as a permission error.
+        killpg(*args)
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    def interrupted():
+        raise SystemExit(143)
+
+    monkeypatch.setattr(os, "killpg", refuse)
+    checks = iter([lambda: False, interrupted])
+    with pytest.raises(SystemExit) as exc:
+        invoke("codex", "prompt", tmp_path, cancelled=lambda: next(checks)())
+    assert exc.value.code == 143
 
 
 def test_timeout_kills_process_group(fake, tmp_path):
@@ -212,9 +276,10 @@ def test_keyboard_interrupt_is_propagated_and_worker_reaped(fake, tmp_path, monk
 
     def interrupt(process, *args, **kwargs):
         processes.append(process)
+        monkeypatch.undo()
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(subprocess.Popen, "communicate", interrupt)
+    monkeypatch.setattr(subprocess.Popen, "wait", interrupt)
     with pytest.raises(KeyboardInterrupt):
         invoke("codex", "prompt", tmp_path)
     assert processes[0].returncode < 0
@@ -225,12 +290,12 @@ def test_antigravity_returns_only_the_final_turn(fake, tmp_path):
         (
             json.dumps({"event": "step_update", "step_update": {"text_delta": "draft"}}),
             json.dumps(
-                {"event": "result", "result": {"status": "SUCCESS", "response": "YES\nUygun"}}
+                {"event": "result", "result": {"status": "SUCCESS", "response": "YES\nAgreed"}}
             ),
         )
     )
     fake("antigravity", f"print({output!r})")
-    assert invoke("antigravity", "test", tmp_path) == "YES\nUygun"
+    assert invoke("antigravity", "test", tmp_path) == "YES\nAgreed"
 
 
 def test_no_fallback_to_gemini_binary(fake, tmp_path):

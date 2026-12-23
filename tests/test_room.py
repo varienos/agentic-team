@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+from agentic_team.driver import wait
 from agentic_team.protocol import ProtocolError
 from agentic_team.room import Room
 
@@ -460,21 +461,39 @@ def test_recover_blocked_room_decision(room):
     assert decision.read_bytes() == original
 
 
-def test_conflicting_directory_during_recovery_has_a_clear_error(approved):
-    approved.post("codex", "result", "accepted")
+@pytest.mark.parametrize("kind", ["directory", "symlink", "dangling"])
+def test_replaced_delivery_does_not_block_the_room(approved, tmp_path, kind):
+    accepted = approved.post("codex", "result", "accepted")
     output = approved.workspace("codex") / "result.md"
     output.unlink()
-    output.mkdir()
-    assert approved.status()["phase"] == "recovery"
-    approved.control("codex", "stop")
-    assert approved.status()["paused"]
-    with pytest.raises(ProtocolError, match="Conflicting delivery"):
-        approved.control("codex", "resume")
-    assert approved.status()["paused"]
-    assert output.is_dir()
-    output.rename(output.with_name("backup"))
-    approved.control("codex", "resume")
-    assert output.read_text().strip() == "accepted"
+    target = tmp_path / "unrelated"
+    if kind == "directory":
+        output.mkdir()
+    else:
+        output.symlink_to(target)
+    if kind == "symlink":
+        # Matching content must not turn a link into the recorded delivery.
+        target.write_text("accepted\n")
+
+    assert approved.status()["phase"] == "execute"
+    peers = [name for name in approved.status()["members"] if name != "codex"]
+    for name in peers:
+        approved.post(name, "result", "work")
+    while approved.status()["phase"] == "review":
+        turns = {name: wait(approved, name, 0) for name in ("codex", *peers)}
+        reviews = [(name, t) for name, t in turns.items() if t["action"] == "review"]
+        if not reviews:
+            break
+        for name, turn in reviews[:1]:
+            approved.post(name, "review", "ok", reply_to=turn["reply_to"])
+    approved.post("codex", "final", "done", evidence="none")
+
+    assert approved.status()["phase"] == "complete"
+    assert output.is_dir() if kind == "directory" else output.is_symlink()
+    assert target.exists() == (kind == "symlink")
+    report = (approved.path / "result.md").read_text()
+    assert f"messages/{accepted['id']}.json" in report
+    assert "workspace/codex/result.md" not in report
 
 
 @pytest.mark.parametrize("change", [{"timestamp": None}, {"timestamp": {}}, {"version": True}])

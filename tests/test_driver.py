@@ -13,7 +13,7 @@ from threading import Event
 import pytest
 
 from agentic_team import adapters
-from agentic_team.cli import dispatch, parser
+from agentic_team.cli import dispatch, entrypoint, parser
 from agentic_team.driver import run_one, wait
 from agentic_team.protocol import ProtocolError
 from agentic_team.room import Room
@@ -377,6 +377,90 @@ time.sleep(10)
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         os.kill(int(marker.read_text()), signal.SIGKILL)
+
+
+def test_wait_honours_an_ignored_hangup(tmp_path, fake):
+    """A provider turn started under nohup outlives its terminal."""
+    room = Room.create(tmp_path, "host", "test", ["codex"])
+    room.control("host", "go")
+    room.post("host", "proposal", "idea")
+    fake(
+        "codex",
+        """
+import os, time
+open("ready", "w").close()
+while not os.path.exists("release"):
+    time.sleep(0.02)
+print("proposal")
+""",
+    )
+    workspace = room.workspace("codex")
+    command = [sys.executable, "-m", "agentic_team.cli", "--project", str(tmp_path)]
+    with subprocess.Popen(
+        ["/bin/sh", "-c", 'trap "" HUP; exec "$@"', "sh", *command]
+        + ["wait", room.path.name, "--as", "host", "--timeout", "5"],
+        env={**os.environ, "PATH": str(tmp_path), "PYTHONPATH": os.path.abspath("src")},
+        stdout=subprocess.DEVNULL,
+    ) as process:
+        try:
+            for _ in range(200):
+                if (workspace / "ready").exists():
+                    break
+                time.sleep(0.02)
+            process.send_signal(signal.SIGHUP)
+            time.sleep(0.3)
+            (workspace / "release").touch()
+            assert process.wait(timeout=5) == 0
+        finally:
+            (workspace / "release").touch()
+            process.kill()
+    assert room.status()["message_count"] == 2
+
+
+def test_text_starting_with_a_dash(capsys):
+    args = parser().parse_args(["send", "AT-001", "proposal", "--as", "peer", "- item"])
+    assert args.content == "- item"
+    for reason in ("-hm, fine", "-h is documented\nbut missing"):
+        with pytest.raises(SystemExit) as exc:
+            parser().parse_args(["vote", "AT-001", "1", "yes", reason, "--as", "peer"])
+        # Help would exit with 0, as if the vote had been recorded.
+        assert exc.value.code == 2
+        assert "stdin" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        parser().parse_args(["vote", "-h"])
+    assert exc.value.code == 0
+
+
+def test_unusable_input_is_a_diagnostic_not_a_traceback(tmp_path, monkeypatch, capsys):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    monkeypatch.setattr(sys, "argv", ["agentic-team", "--project", str(loop), "status", "AT-001"])
+    assert entrypoint() == 1
+    monkeypatch.setattr(sys, "stdin", None)
+    monkeypatch.setattr(
+        sys, "argv", ["agentic-team", "--project", str(tmp_path), "start", "--as", "a"]
+    )
+    assert entrypoint() == 1
+    assert "stdin" in capsys.readouterr().err
+
+
+def test_text_is_utf8_whatever_the_locale(tmp_path):
+    env = {**os.environ, "PYTHONIOENCODING": "iso8859-9", "PYTHONPATH": os.path.abspath("src")}
+    command = [sys.executable, "-m", "agentic_team.cli", "--project", str(tmp_path)]
+    task = "Café résumé 🎉"
+
+    def run(*args, text=None):
+        return json.loads(
+            subprocess.run(
+                [*command, *args], input=text and text.encode(), env=env, check=True, stdout=-1
+            ).stdout.decode()
+        )
+
+    room = run("start", "--as", "host", text=task)["room"]
+    assert Room(tmp_path, room).task() == task
+    run("join", room, "--as", "peer")
+    run("go", room, "--as", "host")
+    assert run("wait", room, "--as", "peer", "--timeout", "0")["task"] == task
 
 
 def test_skip_offline_automatic_member_through_cli(cli, tmp_path, monkeypatch):

@@ -1,6 +1,7 @@
 """Command line for humans and skills. JSON on stdout, errors on stderr."""
 
 import argparse
+import io
 import json
 import math
 import signal
@@ -16,13 +17,18 @@ from .room import JOIN_DELAY, Room
 
 class TeamParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
+        args = sys.argv[1:] if args is None else args
+        # argparse reads "-hm, fine" as -h and exits with 0 without publishing the text.
+        if any(arg.startswith("-h") and len(arg.split()) > 1 for arg in args):
+            self.error("pass text starting with -h on stdin")
         parsed, extra = self.parse_known_args(args, namespace)
         # Before Python 3.13, a flag between required and optional positionals
         # can leave the last argument unconsumed in a subcommand.
         if (
             len(extra) == 1
             and getattr(parsed, "content", False) is None
-            and not extra[0].startswith("-")
+            # A mistyped flag has no spaces. A Markdown list item does.
+            and (not extra[0].startswith("-") or " " in extra[0])
         ):
             parsed.content = extra.pop()
         if extra:
@@ -116,7 +122,7 @@ def parser():
 def content(args):
     if args.content is not None:
         return args.content
-    require(not sys.stdin.isatty(), "Supply text as an argument or on stdin")
+    require(sys.stdin and not sys.stdin.isatty(), "Supply text as an argument or on stdin")
     # Allow one final newline and read one more character to detect overflow.
     return sys.stdin.read(MAX_TEXT + 2)
 
@@ -184,15 +190,22 @@ def terminate(signum, _frame):
 
 def entrypoint():
     handlers = {}
+    # The command contract is UTF-8. A legacy locale must not garble room text.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
     try:
         args = parser().parse_args()
         if args.command == "wait":
             for sig in (signal.SIGTERM, signal.SIGHUP):
-                handlers[sig] = signal.signal(sig, terminate)
+                # Under nohup a hangup is already ignored. Leave it that way.
+                if signal.getsignal(sig) is not signal.SIG_IGN:
+                    handlers[sig] = signal.signal(sig, terminate)
         response = dispatch(args)
         print(json.dumps(response, ensure_ascii=False, indent=2))
         return 1 if response.get("action") == "error" else 0
-    except (ValueError, OSError, adapters.AdapterError) as exc:
+    except (ValueError, OSError, RuntimeError, adapters.AdapterError) as exc:
+        # Before Python 3.13, resolving a symlink loop raises RuntimeError.
         print(f"agentic-team: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

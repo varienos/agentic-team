@@ -3,7 +3,7 @@ import pytest
 from agentic_team import install
 
 HEADER = "---\nname: agentic-team\ndescription: Test\n---\n"
-BODY = 'Send "görüş" to the team.\n\n---\nUse `wait`.'
+BODY = 'Send "café" to the team.\n\n---\nUse `wait`.'
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_conflict_is_checked_before_writing_any_file(home):
 
 def test_local_changes_are_protected(home):
     path = install.install_skills(home)[1]
-    modified = path.read_text().replace("görüş", "feedback")
+    modified = path.read_text().replace("café", "feedback")
     path.write_text(modified)
     with pytest.raises(ValueError, match="overwrite"):
         install.install_skills(home)
@@ -156,3 +156,11 @@ def test_looping_parent_symlink_stops_before_first_write(home):
     with pytest.raises(ValueError, match="unsafe"):
         install.install_skills(home)
     assert not (home / ".agents").exists()
+
+
+def test_looping_legacy_directory_does_not_stop_installation(tmp_path):
+    commands = tmp_path / ".gemini/commands"
+    commands.parent.mkdir()
+    commands.symlink_to(commands)
+    assert all(path.is_file() for path in install.install_skills(tmp_path))
+    assert commands.is_symlink()

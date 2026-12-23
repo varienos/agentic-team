@@ -208,10 +208,11 @@ class Room:
             return True
         outputs = [self.path / "result.md"] if r.phase == "complete" else []
         outputs.extend(self.path / "decisions" / f"v{i}.json" for i in range(1, r.revision + 1))
-        outputs.extend(
-            self.path / "workspace" / name / "result.md" for name in r.submitted("result")
+        # A member may change or replace a delivery after acceptance. Restore only a missing one.
+        return any(not safe(path).is_file() for path in outputs) or any(
+            not os.path.lexists(self.path / "workspace" / name / "result.md")
+            for name in r.submitted("result")
         )
-        return any(not safe(path).is_file() for path in outputs)
 
     @contextmanager
     def transaction(self, *, read_only=False):
@@ -262,11 +263,9 @@ class Room:
                 dict(draft=draft, **tally),
             )
         for name, message in r.submitted("result").items():
-            output = safe(self.workspace(name) / "result.md")
-            if not output.exists():
+            output = self.workspace(name) / "result.md"
+            if not os.path.lexists(output):
                 save(output, message["content"] + "\n")
-            else:
-                require(output.is_file(), f"Conflicting delivery. Move {output} before retrying.")
         if r.phase == "complete":
             final = r.messages[-1]
             lines = [f"# {self.path.name}", self.task(), "## Decision", r.drafts[-1]["content"]]
@@ -286,8 +285,9 @@ class Room:
             lines.append("## Contributions")
             for name in r.members:
                 if message := r.submitted("result").get(name):
-                    path = safe(self.workspace(name) / "result.md")
-                    if path.is_file() and path.read_bytes() == (message["content"] + "\n").encode():
+                    path = self.workspace(name) / "result.md"
+                    delivery = (message["content"] + "\n").encode()
+                    if not path.is_symlink() and path.is_file() and path.read_bytes() == delivery:
                         lines.append(f"- [{name}](workspace/{name}/result.md)")
                     else:
                         lines.append(

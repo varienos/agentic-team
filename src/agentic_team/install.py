@@ -29,7 +29,10 @@ def _marked(text: str, path: Path) -> str:
 
 def _legacy_command(home: Path) -> tuple[Path, Path, bytes] | None:
     """Plan a reversible migration of our unmodified Gemini CLI command."""
-    old = (home / ".gemini/commands").resolve() / "agentic-team.toml"
+    commands = home / ".gemini/commands"
+    if not commands.is_dir():
+        return None  # Also covers a symlink loop, which resolve() may raise on.
+    old = commands.resolve() / "agentic-team.toml"
     if not old.is_relative_to(home) or old.is_symlink() or not old.is_file():
         return None
     data = old.read_bytes()

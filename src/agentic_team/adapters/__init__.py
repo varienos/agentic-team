@@ -5,15 +5,17 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from tempfile import TemporaryFile
 
 from . import antigravity, claude, codex
 
 _CLIENTS = {"codex": codex, "claude": claude, "antigravity": antigravity}
 PROVIDERS = tuple(_CLIENTS)
 YOLO_PROVIDERS = frozenset({"codex", "claude", "antigravity"})
+POLL = 0.2  # Seconds between checks for a cancelled turn
 
 
 class AdapterError(Exception):
@@ -42,6 +44,16 @@ def _exit_hint(name: str, stdout: bytes) -> str:
     return "Check CLI access and login."
 
 
+def _kill(process: subprocess.Popen) -> None:
+    """End the provider and the helpers in its group, then reap it."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        # Already gone. macOS refuses to signal a group that has exited but is unreaped.
+        pass
+    process.wait()
+
+
 def invoke(
     name: str,
     prompt: str,
@@ -64,36 +76,36 @@ def invoke(
     stdin = antigravity.request(prompt) if client is antigravity else prompt.encode("utf-8")
     if cancelled is not None and cancelled():
         raise AdapterError("Automatic turn cancelled")
+    deadline = None if timeout is None else time.monotonic() + timeout
     try:
-        with (
-            subprocess.Popen(
+        # Unlinked files bound the turn by the provider process alone. A helper left
+        # running can hold a pipe open and block the reader long after its parent exits.
+        with TemporaryFile() as source, TemporaryFile() as sink:
+            source.write(stdin)
+            source.seek(0)
+            process = subprocess.Popen(
                 [executable, *args],
                 cwd=cwd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
+                stdin=source,
+                stdout=sink,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
-            ) as process,
-            ThreadPoolExecutor(max_workers=1) as pool,
-        ):
+            )
             try:
-                # Keep one uninterrupted pipe exchange, including for prompts larger
-                # than the pipe buffer. The caller monitors room control changes.
-                exchange = pool.submit(process.communicate, stdin, timeout=timeout)
-                if cancelled is not None:
-                    while not wait([exchange], timeout=0.2).done:
-                        if cancelled():
-                            raise AdapterError("Automatic turn cancelled")
-                stdout, _ = exchange.result()
+                while True:
+                    try:
+                        process.wait(timeout=POLL)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if cancelled is not None and cancelled():
+                            raise AdapterError("Automatic turn cancelled") from None
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise AdapterError(f"{name} CLI timed out after {timeout:g}s") from None
             except BaseException:
-                # A CLI may have launched helpers which also hold open stdout.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _kill(process)
                 raise
-    except subprocess.TimeoutExpired:
-        raise AdapterError(f"{name} CLI timed out after {timeout:g}s") from None
+            # A leftover helper shares the file offset. Moving it could overwrite the reply.
+            stdout = os.pread(sink.fileno(), os.fstat(sink.fileno()).st_size, 0)
     except OSError as exc:
         raise AdapterError(f"Cannot run {name} CLI (errno {exc.errno})") from None
     if process.returncode:
