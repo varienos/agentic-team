@@ -91,3 +91,14 @@ The new regression test caught the original 180-second deadline. Keep room polli
 ### Review and verification
 
 The [report](../docs/reviews/2026-12-23-6632754.md) describes the findings. The [register](../docs/reviews/README.md) records the fixes and the limits of the verification.
+
+## General review of 49ec9e8
+
+- [x] Re-review the project after the 49ec9e8 updates and reproduce each new finding.
+- [x] Fix B35–B39 with regression tests and consistent documentation.
+- [x] Verify the suite, Ruff and package installation on Python 3.11 and 3.13.
+- [x] Record the review findings and verification limits before pushing.
+
+### Review and verification
+
+The [report](../docs/reviews/2026-12-23-49ec9e8.md) records B35–B39 against `49ec9e8`. The [register](../docs/reviews/README.md) tracks the fixes in `2b3e94a` and the verification limits.

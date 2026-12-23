@@ -6,6 +6,7 @@ Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short
 
 | Date | Commit | Original verdict | Report |
 | --- | --- | --- | --- |
+| 2026-12-23 | `49ec9e8` | Fix concurrent discussion questions, paused seat takeover, blocked-room control and CLI edge cases | [General review](2026-12-23-49ec9e8.md) |
 | 2026-12-23 | `6632754` | Fix provider waits and the blocked room before publishing | [General review](2026-12-23-6632754.md) |
 | 2026-12-20 | `5b60919` | Address vote integrity and cancellation | [General review](2026-12-20-5b60919.md) |
 | 2026-12-20 | `6e87aee` | Fix installer issues before distribution | [Pre-publication review](2026-12-20-6e87aee.md) |
@@ -49,8 +50,15 @@ Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short
 | B32 | Low | Text starting with `-h` exits successfully without being published | `6632754` | Fixed in `6df22d5` |
 | B33 | Low | A symlink loop causes a traceback | `6632754` | Fixed in `6df22d5` |
 | B34 | Low | A closed stdin causes a traceback | `6632754` | Fixed in `6df22d5` |
+| B35 | Medium | An incoming question during discuss discards an automatic critique | `49ec9e8` | Fixed in `2b3e94a` |
+| B36 | Medium | A cancelled hung automatic seat cannot be taken over manually while paused | `49ec9e8` | Fixed in `2b3e94a` |
+| B37 | Low | A blocked room can be stopped and its failed seat reclaimed | `49ec9e8` | Fixed in `2b3e94a` |
+| B38 | Low | Single-token `-h` text and abbreviated `--help` exit 0 without publishing | `49ec9e8` | Fixed in `2b3e94a` |
+| B39 | Low | `test_interrupted_wait_reaps_provider[1]` fails when the runner ignores SIGHUP | `49ec9e8` | Fixed in `2b3e94a` |
 
 ## Verification
+
+**`2b3e94a`** — B35–B39 were reproduced on `49ec9e8`. After fixes, all 127 tests and `scripts/check_package.py` (including offline mode with `UV_OFFLINE=1`) passed on macOS under Python 3.11.14 and 3.13.9. Ruff (`ruff check` and `ruff format --check`) and `git diff --check` passed. `test_interrupted_wait_reaps_provider[1]` passed under a runner environment with `SIGHUP` ignored. Linux, Python 3.12 and 3.14, hosted CI and live provider accounts were outside this verification.
 
 **`6df22d5`** — Each finding was reproduced before its fix. All 124 tests passed on macOS under Python 3.11, 3.12, 3.13 and 3.14, and on Linux in a Python 3.12 container. The package check passed on macOS under Python 3.11 and in the same container. Ruff passed. The pinned action commits in the workflow match their release tags. Hosted CI and a live room with all three providers were outside this verification.
 
