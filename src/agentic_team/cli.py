@@ -14,37 +14,69 @@ from .install import install_skills
 from .protocol import MAX_TEXT, require
 from .room import JOIN_DELAY, Room
 
+VALUE_FLAGS = frozenset(
+    {
+        "--project",
+        "--as",
+        "--epoch",
+        "--join-timeout",
+        "--auto",
+        "--timeout",
+        "--to",
+        "--reply-to",
+        "--evidence",
+    }
+)
+
 
 class TeamParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
-        args = sys.argv[1:] if args is None else args
-        # argparse reads "-hm, fine" as -h and exits with 0 without publishing the text.
-        if any(arg.startswith("-h") and len(arg.split()) > 1 for arg in args):
-            self.error("pass text starting with -h on stdin")
+        args = sys.argv[1:] if args is None else list(args)
+        skip = 0
+        for arg in args:
+            if skip:
+                skip -= 1
+            elif arg == "--":
+                break
+            elif arg == "--assign":
+                skip = 2
+            elif arg in VALUE_FLAGS:
+                skip = 1
+            # argparse reads "-h..." as -h and exits with 0 without publishing the text.
+            elif arg.startswith("-h") and arg != "-h":
+                self.error("pass text starting with -h on stdin or after --")
         parsed, extra = self.parse_known_args(args, namespace)
         # Before Python 3.13, a flag between required and optional positionals
         # can leave the last argument unconsumed in a subcommand.
-        if (
-            len(extra) == 1
-            and getattr(parsed, "content", False) is None
-            # A mistyped flag has no spaces. A Markdown list item does.
-            and (not extra[0].startswith("-") or " " in extra[0])
-        ):
-            parsed.content = extra.pop()
+        if getattr(parsed, "content", False) is None:
+            if len(extra) == 2 and extra[0] == "--":
+                parsed.content = extra[1]
+                extra.clear()
+            elif (
+                len(extra) == 1
+                # A mistyped flag has no spaces. A Markdown list item does.
+                and (not extra[0].startswith("-") or " " in extra[0])
+            ):
+                parsed.content = extra.pop()
         if extra:
             self.error("unrecognized arguments: " + " ".join(extra))
         return parsed
 
 
 def parser():
-    p = TeamParser(prog="agentic-team", description="Project-local agent collaboration")
+    p = TeamParser(
+        prog="agentic-team", description="Project-local agent collaboration", allow_abbrev=False
+    )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Shared project directory")
     commands = p.add_subparsers(required=True, dest="command")
-    commands.add_parser("install", help="Install skills for Codex, Claude Code and Antigravity")
+    commands.add_parser(
+        "install", help="Install skills for Codex, Claude Code and Antigravity", allow_abbrev=False
+    )
 
     def sub(cmd, description, *, text=False):
-        child = commands.add_parser(cmd, help=description)
+        # Require complete flag names across all subcommands (e.g. --auto, --help).
+        child = commands.add_parser(cmd, help=description, allow_abbrev=False)
         if cmd != "start":
             child.add_argument("room", metavar="AT-NNN")
         if cmd != "status":
@@ -58,8 +90,6 @@ def parser():
         return child
 
     start = sub("start", "Open a room with a task", text=True)
-    # Inviting a CLI enables unattended tool use. Require the complete flag.
-    start.allow_abbrev = False
     start.add_argument(
         "--join-timeout", type=int, default=JOIN_DELAY, help="Seconds after last join (default 60)"
     )

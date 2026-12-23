@@ -129,7 +129,15 @@ def run_one(room, host, expected_epoch=None):
             error = str(exc)
         with room.transaction() as r:
             current = r.turn(name)
-            interrupted = turn.action == "result" and current.action == "reply"
+            interrupted = current.action == "reply" and (
+                (turn.action == "result" and r.phase == "execute")
+                or (
+                    turn.action == "discussion"
+                    and r.phase == "discuss"
+                    and r.submitted("proposal")[r.active[r.active.index(name) - 1]]["id"]
+                    == turn.reply_to
+                )
+            )
             if epoch != r.state["epoch"] or (turn != current and not interrupted):
                 return
             if error is None:

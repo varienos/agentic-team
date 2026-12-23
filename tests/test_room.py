@@ -4,7 +4,8 @@ import subprocess
 
 import pytest
 
-from agentic_team.driver import wait
+from agentic_team import adapters
+from agentic_team.driver import run_one, wait
 from agentic_team.protocol import ProtocolError
 from agentic_team.room import Room
 
@@ -515,3 +516,42 @@ def test_invalid_room_fields_do_not_escape_as_json(room, field, value):
     meta.write_text(json.dumps({**json.loads(meta.read_text()), field: value}))
     with pytest.raises(ProtocolError, match="room.json"):
         room.status()
+
+
+def test_blocked_room_cannot_be_stopped_or_reclaimed(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "codex", "task", ["claude"])
+    room.control("codex", "go")
+    room.post("codex", "proposal", "A")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, **__: "B")
+    run_one(room, "codex")
+    room.post("codex", "discussion", "ok", reply_to="msg-000002")
+    run_one(room, "codex")
+    room.post("codex", "assignment", "v1", revision=1, assignments={"codex": "a", "claude": "b"})
+    room.post("codex", "close", "no votes", revision=1)
+    room.post("codex", "assignment", "v2", revision=2, assignments={"codex": "a", "claude": "b"})
+
+    def fail(*_, **__):
+        raise adapters.AdapterError("offline")
+
+    monkeypatch.setattr(adapters, "invoke", fail)
+    run_one(room, "codex")
+    room.post("codex", "close", "no votes", revision=2)
+    assert room.status()["phase"] == "blocked"
+    with pytest.raises(ProtocolError, match="blocked"):
+        room.control("codex", "stop")
+    with pytest.raises(ProtocolError, match="Already a member"):
+        room.join("claude")
+
+    meta = room.path / "room.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "paused": True}))
+    assert room.status()["phase"] == "blocked"
+    with pytest.raises(ProtocolError, match="Already a member"):
+        room.join("claude")
+
+    decision = room.path / "decisions/v2.json"
+    original = decision.read_bytes()
+    decision.unlink()
+    assert room.status()["phase"] == "recovery"
+    room.control("codex", "resume")
+    assert room.status()["phase"] == "blocked"
+    assert decision.read_bytes() == original

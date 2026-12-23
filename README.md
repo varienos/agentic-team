@@ -140,7 +140,7 @@ agentic-team --project /path/to/project status AT-001
 | Continue after an interruption or repair missing reports | `$agentic-team resume AT-001` |
 | Permanently remove an unavailable member from future turns | `$agentic-team skip AT-001 claude Quota exhausted` |
 
-If an automatic call fails, fix login or connectivity and resume. Alternatively, use `join AT-001` in that client's open chat to take over its failed seat, then resume the coordinator. You can take over a failed seat while the room is paused. After a pause, the skill gets a fresh turn before submitting more work. Use `skip` only when recovery is impractical. It preserves prior votes and requires the original majority to remain active.
+If an automatic call fails, fix login or connectivity and resume. Alternatively, use `join AT-001` in that client's open chat to take over a failed automatic seat, or any automatic seat while the room is paused (such as after stopping a hung turn), then resume the coordinator. After a pause, the skill gets a fresh turn before submitting more work. Use `skip` only when recovery is impractical. It preserves prior votes and requires the original majority to remain active.
 
 For terminal automation, see the [protocol and CLI reference](PROTOCOL.md). For example, `agentic-team start --as lead "Review the CSV importer"` creates a room. The skill or another client must advance it.
 

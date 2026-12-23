@@ -120,9 +120,17 @@ class Round:
         return self._submitted.get(kind, {})
 
     @property
+    def blocked(self):
+        return bool(
+            self.revision == 2 and self.tallies[-1]["closed"] and not self.tallies[-1]["approved"]
+        )
+
+    @property
     def phase(self):
         if self.submitted("final"):
             return "complete"
+        if self.blocked:
+            return "blocked"
         if self.state["paused"]:
             return "stopped"
         if not self.state["started"]:
@@ -135,8 +143,6 @@ class Round:
         ):
             return "discuss"
         if not self.revision or not self.tallies[-1]["approved"]:
-            if self.revision and self.tallies[-1]["closed"] and self.revision == 2:
-                return "blocked"
             return "decide"
         if not all(n in self.submitted("result") for n in self.active):
             return "execute"
@@ -276,15 +282,25 @@ class Round:
                 kind, kind
             )
             # A question that arrived during generation must not invalidate a
-            # result. The unanswered question is still the member's next turn.
-            if (
-                kind == "result"
-                and turn.action == "reply"
-                and self.phase == "execute"
-                and name not in self.submitted("result")
-                and not any(q["from"] == name for q in self.questions.values())
+            # discussion or result. The unanswered question is still the member's next turn.
+            if turn.action == "reply" and not any(
+                q["from"] == name for q in self.questions.values()
             ):
-                turn = Turn("result")
+                if (
+                    kind in ("discussion", "objection")
+                    and self.phase == "discuss"
+                    and name not in self.submitted("discussion")
+                    and name not in self.submitted("objection")
+                ):
+                    active = self.active
+                    peer = self.submitted("proposal")[active[active.index(name) - 1]]
+                    turn = Turn("discussion", "all", peer["id"])
+                elif (
+                    kind == "result"
+                    and self.phase == "execute"
+                    and name not in self.submitted("result")
+                ):
+                    turn = Turn("result")
             require(expected == turn.action and expected != "wait", f"Expected {turn.action}")
             require(to == turn.to, f"Expected recipient {turn.to}")
             require(reply_to == turn.reply_to, f"Expected reply to {turn.reply_to}")

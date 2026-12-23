@@ -302,9 +302,11 @@ class Room:
     def join(self, name):
         member_id(name)
         with self.transaction() as r:
-            # A failed automatic seat can be resumed by that same client in its
-            # open conversation without adding a member or changing the quorum.
-            if name in r.state["failures"] and r.phase not in ("blocked", "complete"):
+            # A failed automatic seat, or any automatic seat while paused, can
+            # be claimed by that same client without changing the quorum.
+            if (
+                name in r.state["failures"] or (r.state["paused"] and name in r.state["auto"])
+            ) and r.phase not in ("blocked", "complete"):
                 retire_auto(r.state, name)
                 return
             require(name not in r.members, "Already a member; use wait or resume")
@@ -316,8 +318,8 @@ class Room:
     def control(self, name, command):
         with self.transaction() as r:
             require(name == r.host, "Only the coordinator can control this room")
-            if r.phase == "complete":
-                require(command == "resume" and self.needs_recovery(r), "Room already complete")
+            if r.phase in ("complete", "blocked"):
+                require(command == "resume" and self.needs_recovery(r), f"Room already {r.phase}")
                 return
             if command == "go":
                 require(

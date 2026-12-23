@@ -346,8 +346,13 @@ time.sleep(10)
     with subprocess.Popen(
         [
             sys.executable,
-            "-m",
-            "agentic_team.cli",
+            "-c",
+            (
+                "import os, signal, sys; "
+                "signal.signal(signal.SIGHUP, signal.SIG_DFL); "
+                "signal.signal(signal.SIGTERM, signal.SIG_DFL); "
+                "os.execv(sys.executable, [sys.executable, '-m', 'agentic_team.cli', *sys.argv[1:]])"
+            ),
             "--project",
             str(tmp_path),
             "wait",
@@ -420,15 +425,33 @@ print("proposal")
 def test_text_starting_with_a_dash(capsys):
     args = parser().parse_args(["send", "AT-001", "proposal", "--as", "peer", "- item"])
     assert args.content == "- item"
-    for reason in ("-hm, fine", "-h is documented\nbut missing"):
+    for reason in ("-hm, fine", "-h is documented\nbut missing", "-hmm", "-h\n"):
         with pytest.raises(SystemExit) as exc:
             parser().parse_args(["vote", "AT-001", "1", "yes", reason, "--as", "peer"])
         # Help would exit with 0, as if the vote had been recorded.
         assert exc.value.code == 2
         assert "stdin" in capsys.readouterr().err
     with pytest.raises(SystemExit) as exc:
-        parser().parse_args(["vote", "-h"])
-    assert exc.value.code == 0
+        parser().parse_args(["vote", "AT-001", "1", "yes", "--he", "--as", "peer"])
+    assert exc.value.code == 2
+    for text in ("- item", "-hmm", "-hm, fine"):
+        assert (
+            parser().parse_args(["send", "AT-001", "proposal", "--as", "peer", "--", text]).content
+            == text
+        )
+        assert parser().parse_args(["start", "--as", "peer", "--", text]).content == text
+    with pytest.raises(SystemExit) as exc:
+        parser().parse_args(["draft", "AT-001", "1", "--assign", "a", "--", "-hmm"])
+    assert exc.value.code == 2
+    with pytest.raises(SystemExit) as exc:
+        parser().parse_args(
+            ["draft", "AT-001", "1", "Plan", "--assign", "a", "--", "-hmm", "--as", "peer"]
+        )
+    assert exc.value.code == 2
+    for flag in ("-h", "--help"):
+        with pytest.raises(SystemExit) as exc:
+            parser().parse_args(["vote", flag])
+        assert exc.value.code == 0
 
 
 def test_unusable_input_is_a_diagnostic_not_a_traceback(tmp_path, monkeypatch, capsys):
@@ -698,3 +721,104 @@ def test_pre_pause_vote_cannot_approve_a_resumed_room(cli, tmp_path):
     assert room.status()["ballots"][0]["votes"] == {"tester": "yes"}
     cli(*vote, "--epoch", str(current["epoch"]))
     assert room.status()["phase"] == "execute"
+
+
+def test_incoming_question_preserves_inflight_discussion(tmp_path, monkeypatch):
+    room = Room.create(tmp_path, "host", "task", ["claude"])
+    room.join("manual")
+    room.control("host", "go")
+    for name in ("host", "manual"):
+        room.post(name, "proposal", f"{name} idea")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, **__: "claude idea")
+    run_one(room, "host")
+    manual_turn = wait(room, "manual", 0)
+    assert manual_turn["action"] == "discussion"
+    # Manual member receives a question, yet can still publish a ready objection before replying.
+    q_manual = room.post("host", "question", "check manual?", to="manual")
+    assert wait(room, "manual", 0)["action"] == "reply"
+    room.post("manual", "objection", "risk noted", reply_to=manual_turn["reply_to"])
+    assert wait(room, "manual", 0)["reply_to"] == q_manual["id"]
+    room.post("manual", "reply", "checked", to="host", reply_to=q_manual["id"])
+    room.post("host", "discussion", "ok", reply_to=wait(room, "host", 0)["reply_to"])
+
+    calls = []
+
+    def invoke_auto(name, prompt, cwd, *, yolo, cancelled):
+        action = json.loads(prompt.split("ROOM DATA:\n", 1)[1])["action"]
+        calls.append(action)
+        if action == "discussion":
+            room.post("manual", "question", "edge case?", to="claude")
+            return "claude critique"
+        return "claude reply"
+
+    monkeypatch.setattr(adapters, "invoke", invoke_auto)
+    for _ in range(3):
+        run_one(room, "host")
+    assert calls == ["discussion", "reply"]
+    assert wait(room, "host", 0)["action"] == "draft"
+    with room.transaction() as r:
+        assert r.submitted("discussion")["claude"]["content"] == "claude critique"
+        assert not r.questions and not r.state["failures"]
+
+    # If the target peer is skipped while a question arrives, discard the obsolete critique.
+    skip_project = tmp_path / "skip_case"
+    skip_project.mkdir()
+    room2 = Room.create(skip_project, "host", "task", ["b", "claude"])
+    room2.join("a")
+    room2.control("host", "go")
+    for name in ("host", "a"):
+        room2.post(name, "proposal", f"{name} idea")
+    monkeypatch.setattr(adapters, "invoke", lambda *_, **__: "idea")
+    for _ in range(2):
+        run_one(room2, "host")
+    for name in ("host", "a"):
+        room2.post(name, "discussion", "ok", reply_to=wait(room2, name, 0)["reply_to"])
+    run_one(room2, "host")
+    skip_calls = []
+
+    def invoke_skip(name, prompt, cwd, *, yolo, cancelled):
+        data = json.loads(prompt.split("ROOM DATA:\n", 1)[1])
+        skip_calls.append((data["action"], data["reply_to"]))
+        if len(skip_calls) == 1:
+            room2.post("host", "skip", "gone", member="b")
+            room2.post("a", "question", "still valid?", to="claude")
+            return "obsolete critique of b"
+        return f"fresh {data['action']}"
+
+    monkeypatch.setattr(adapters, "invoke", invoke_skip)
+    for _ in range(3):
+        run_one(room2, "host")
+    assert not room2.status()["failures"]
+    assert [action for action, _ in skip_calls] == ["discussion", "reply", "discussion"]
+    with room2.transaction() as r:
+        assert (
+            r.submitted("discussion")["claude"]["reply_to"] == r.submitted("proposal")["host"]["id"]
+        )
+    assert wait(room2, "host", 0)["action"] == "draft"
+
+
+def test_stop_allows_taking_over_a_hung_automatic_seat_without_failure(cli, fake, tmp_path):
+    room_id = cli("start", "--auto", "claude", "test")["room"]
+    room = Room(tmp_path, room_id)
+    cli("go", room_id)
+    cli("send", room_id, "proposal", "idea")
+    started = room.workspace("claude") / "started"
+    fake(
+        "claude",
+        f"import pathlib, time\npathlib.Path({str(started)!r}).touch()\ntime.sleep(10)\n",
+    )
+    with ThreadPoolExecutor() as pool:
+        waiting = pool.submit(wait, room, "codex", 5)
+        for _ in range(200):
+            if started.exists():
+                break
+            time.sleep(0.02)
+        assert started.exists()
+        cli("stop", room_id)
+        assert waiting.result(timeout=3)["action"] == "stopped"
+    room.join("claude")
+    paused = room.status()
+    assert paused["phase"] == "stopped"
+    assert paused["auto"] == paused["yolo"] == [] and not paused["failures"]
+    cli("resume", room_id)
+    assert wait(room, "claude", 0)["action"] == "proposal"
