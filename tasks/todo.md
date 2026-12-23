@@ -1,53 +1,53 @@
 # agentic-team v1
 
-- [x] Yerel oda, mesajlaşma ve kalıcı durum
-- [x] Öneri, tartışma, oylama, üretim ve doğrulama
-- [x] Üç CLI adaptörü ve otomatik katılım
-- [x] Ortak skill, kurulum ve belgeler
-- [x] Eşzamanlılık, kesinti, karma ekip ve gerçek Codex CLI denemesi
-- [ ] Erişim sağlanınca Claude ve Antigravity ile üç sağlayıcıyı aynı canlı odada doğrula
+- [x] Local rooms, messaging and persistent state
+- [x] Proposals, discussion, voting, delivery and verification
+- [x] Three CLI adapters and automatic participation
+- [x] Shared skill, installation and documentation
+- [x] Concurrency, interruption, mixed-team and live Codex CLI trials
+- [ ] Verify all three providers in one live room once Claude and Antigravity access is available
 
-## İnceleme · 19 Aralık 2026
+## Review · 19 December 2026
 
-41 çevrimdışı test, Ruff ve paketleme geçti. Kullanıcı düzeyinde CLI ve üç istemci girişi kuruldu. İki skill dosyası doğrulayıcıdan geçti. Gemini TOML ayrıştırıldı. Paketlenmiş ve kurulmuş talimatlar kaynakla karşılaştırıldı.
+41 offline tests, Ruff and packaging passed. The CLI and three client entry points were installed at user level. Two skill files passed the validator. The Gemini TOML parsed. Packaged and installed instructions were compared with the source.
 
-Canlı örnekte elle yönetilen koordinatör ve otomatik Codex üyesi 15 mesaj gönderdi. İlk taslak 1–1, düzeltilen taslak 2–0 sonuçlandı. Üyeler birbirlerinin teslimini inceledi. Odadan bağımsız doğrulamada üretilen 11 assert geçti. Yeni bir Codex oturumunda skill üzerinden durum sorgusu da doğrulandı.
+In a live example, a manually driven coordinator and an automatic Codex member exchanged 15 messages. The first draft ended 1–1 and the revised draft 2–0. The members reviewed each other's deliveries. A check outside the room passed all 11 generated assertions. A status query through the skill was also verified in a new Codex session.
 
-Claude Code oturumunun süresi dolmuştu. Gemini CLI mevcut hesap veya proje yapılandırmasıyla isteği reddetti. Hesap ve güven ayarları değiştirilmedi. Üç farklı sağlayıcının birlikte çalışması sahte CLI süreçleriyle doğrulandı.
+The Claude Code session had expired. Gemini CLI rejected the request with the existing account or project configuration. Account and trust settings were not changed. Collaboration between three different providers was verified with stand-in CLI processes.
 
-## Kendi incelemem · 19 Aralık 2026
+## Self-review · 19 December 2026
 
-- [x] Kayıtlı mesajları ve oyları yeniden okurken protokolü doğrula.
-- [x] Eski teslim ile kesilen rapor yazımını güvenli biçimde ele al.
-- [x] Standart girdide sınırı aşan metni kırpmadan reddet.
-- [x] Regresyon testleri, dağıtım paketi ve kurulu komutu denetle.
+- [x] Validate the protocol when stored messages and votes are read again.
+- [x] Handle an old delivery and an interrupted report write safely.
+- [x] Reject oversized text on standard input without truncating it.
+- [x] Check the regression tests, distribution package and installed command.
 
-İlk 41 test geçerken kayıtlı oy, teslim, kesinti ve metin sınırı için eklenen ilk 10 test hatayı gösterdi. Eksik karar ve teslim dosyalarını geri yükleme testiyle birlikte 52 test geçti. Ruff, paketleme ve skill doğrulaması başarılı.
+While the original 41 tests passed, the first 10 tests added for stored votes, deliveries, interruptions and the text limit exposed the faults. Together with a test that restores missing decision and delivery files, 52 tests passed. Ruff, packaging and skill validation succeeded.
 
-Kurulu sürümle önceki deneme odasının geçici kopyasında rapor yeniden oluşturuldu. 15 mesaj, oylar ve raporun içeriği korundu. Geçersiz oy ve uzun görev, CLI tarafından 1 çıkış koduyla reddedildi. Bu incelemede canlı model çağrısı yapılmadı.
+The installed version rebuilt the report in a temporary copy of the earlier trial room. The 15 messages, the votes and the report content were preserved. The CLI rejected an invalid vote and an overlong task with exit code 1. This review made no live model calls.
 
-## Bağımsız inceleme düzeltmeleri
+## Independent review fixes
 
-- [x] B01, B03, B05, B08, B09, B10 ve B11 için kurulum ve CLI uyumluluğu
-- [x] B02, B04 ve B06 için eksik üye, teslim ve soru akışları
-- [x] B07 için kesilen sağlayıcı çağrısının kapanması
-- [x] Python sürümleri, gerçek sandbox, paket ve kurulu CLI doğrulaması
+- [x] Installation and CLI compatibility for B01, B03, B05, B08, B09, B10 and B11
+- [x] Missing member, delivery and question flows for B02, B04 and B06
+- [x] Termination of an interrupted provider call for B07
+- [x] Verification of Python versions, the real sandbox, the package and the installed CLI
 
-B01–B11 özgün sürümde yeniden üretildi. Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 72 test geçti. Ruff, paketleme ve skill doğrulaması başarılı. Codex workspace sandbox içinde Git deposunda oda açıldı. Git durumu temiz kaldı.
+B01–B11 were reproduced on the original version. 72 tests passed on Python 3.11.14, 3.13.9 and 3.14.7. Ruff, packaging and skill validation succeeded. A room opened in a Git repository inside the Codex workspace sandbox. Git status stayed clean.
 
-Kurulu CLI ile geçici bir projede üç üyeden ikisi onay verdi. Eksik üye gerekçesiyle kayda geçti. Yerel teslim düzenlemesi korundu ve oda tamamlandı. SIGTERM ve SIGHUP denemelerinde sahte sağlayıcı kapandı. Ev içi sembolik bağlantı ile kurulum iki kez doğrulandı. Bu denemelerde gerçek sağlayıcı hesabı kullanılmadı.
+With the installed CLI, two of three members approved a plan in a temporary project. The missing member was recorded with a reason. A local edit to a delivery was preserved and the room completed. The stand-in provider exited in the SIGTERM and SIGHUP trials. Installation through a symlink inside the home directory was verified twice. These trials used no real provider account.
 
-## Antigravity ve otomatik üye izinleri
+## Antigravity and automatic member permissions
 
-- [x] Gemini CLI yerine Antigravity CLI ve Antigravity skill'i
-- [x] Codex, Claude ve Antigravity için otomatik üyelikte YOLO, eski odalarda önceki izinler
-- [x] Sahte süreçler, paket ve kurulu komutlarla doğrulama
+- [x] Antigravity CLI and Antigravity skill instead of Gemini CLI
+- [x] YOLO for automatic Codex, Claude and Antigravity members, previous permissions in older rooms
+- [x] Verification with stand-in processes, the package and installed commands
 
-### Doğrulama
+### Verification
 
-Python 3.11.14, 3.13.9 ve 3.14.7 üzerinde 84 test geçti. Ruff, paketleme ve üç kurulu skill doğrulandı. Kurulu komutla her istemci koordinatör olarak denendi. Her odada yalnızca iki otomatik üye `yolo` listesine girdi. `agy` ve `antigravity` aynı üyeyi seçti. Eski Gemini CLI komutu yedeklendi.
+84 tests passed on Python 3.11.14, 3.13.9 and 3.14.7. Ruff, packaging and three installed skills were verified. Each client was tried as coordinator with the installed command. Only the two automatic members appeared in each room's `yolo` list. `agy` and `antigravity` selected the same member. The old Gemini CLI command was backed up.
 
-Antigravity ve Codex ayrı geçici dizinlerde onay beklemeden birer dosya oluşturdu. Dosya içerikleri doğrulandı. Claude Code oturumu süresi dolduğu için canlı üçlü çalışma doğrulanamadı. Ortak karar ve teslim akışı sahte CLI süreçleriyle geçti.
+Antigravity and Codex each created a file in separate temporary directories without waiting for approval. The file contents were verified. A live run with all three could not be verified because the Claude Code session had expired. The shared decision and delivery flow passed with stand-in CLI processes.
 
 ## Prepare the repository for its first remote
 
@@ -80,3 +80,14 @@ Three independent reviews and local reproductions identified B15–B25. The [rep
 ### Review and verification
 
 The new regression test caught the original 180-second deadline. Keep room polling independent from the time a provider needs to finish a turn. A local Antigravity stand-in slept for 185 seconds with a one-second polling interval. The installed CLI accepted its reply and advanced to discussion. A separate stop/resume check terminated the active process and accepted a fresh reply without removing the member. Python 3.11–3.14 each passed 112 tests. Ruff, package installation and generated skill checks passed.
+
+## General review of 6632754
+
+- [x] Review the whole project and reproduce each finding.
+- [x] Fix B26–B34 with regression tests.
+- [x] Run the suite on four Python versions and on Linux.
+- [x] Add the repository address, community files and English translations.
+
+### Review and verification
+
+The [report](../docs/reviews/2026-12-23-6632754.md) describes the findings. The [register](../docs/reviews/README.md) records the fixes and the limits of the verification.

@@ -1,14 +1,15 @@
 # Review history
 
-Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short-commit>.md`. Keep the original report unchanged after publication. Record the current disposition of each finding here.
+Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short-commit>.md`. Keep the original report unchanged after publication. Record the current disposition of each finding here. The report for `1dcb19f` was translated from Turkish before publication.
 
 ## Reviews
 
 | Date | Commit | Original verdict | Report |
 | --- | --- | --- | --- |
+| 2026-12-23 | `6632754` | Fix provider waits and the blocked room before publishing | [General review](2026-12-23-6632754.md) |
 | 2026-12-20 | `5b60919` | Address vote integrity and cancellation | [General review](2026-12-20-5b60919.md) |
 | 2026-12-20 | `6e87aee` | Fix installer issues before distribution | [Pre-publication review](2026-12-20-6e87aee.md) |
-| 2026-12-19 | `1dcb19f` | Conditionally ready | [Independent review in Turkish](2026-12-19-1dcb19f.md) |
+| 2026-12-19 | `1dcb19f` | Conditionally ready | [Independent review](2026-12-19-1dcb19f.md) |
 
 ## Findings
 
@@ -39,8 +40,19 @@ Each report describes a specific commit. Its filename follows `YYYY-MM-DD-<short
 | B23 | Low | Invalid stored metadata passes replay checks | `5b60919` | Fixed in `ab1083a` |
 | B24 | Low | Excessively nested JSON escapes provider error handling | `5b60919` | Fixed in `ab1083a` |
 | B25 | Medium | A bad skill directory can leave a partial installation | `5b60919` | Fixed in `ab1083a` |
+| B26 | Medium | A leftover helper can hold a provider turn open | `6632754` | Fixed in `6df22d5` |
+| B27 | Low | An interrupt can be lost on macOS when the provider has just exited | `6632754` | Fixed in `6df22d5` |
+| B28 | Medium | A legacy locale garbles room text | `6632754` | Fixed in `6df22d5` |
+| B29 | Low | `wait` ignores `nohup` | `6632754` | Fixed in `6df22d5` |
+| B30 | Medium | One replaced delivery blocks the whole room | `6632754` | Fixed in `6df22d5` |
+| B31 | Low | Python 3.11 rejects a list item after the options | `6632754` | Fixed in `6df22d5` |
+| B32 | Low | Text starting with `-h` exits successfully without being published | `6632754` | Fixed in `6df22d5` |
+| B33 | Low | A symlink loop causes a traceback | `6632754` | Fixed in `6df22d5` |
+| B34 | Low | A closed stdin causes a traceback | `6632754` | Fixed in `6df22d5` |
 
 ## Verification
+
+**`6df22d5`** — Each finding was reproduced before its fix. All 124 tests passed on macOS under Python 3.11, 3.12, 3.13 and 3.14, and on Linux in a Python 3.12 container. The package check passed on macOS under Python 3.11 and in the same container. Ruff passed. The pinned action commits in the workflow match their release tags. Hosted CI and a live room with all three providers were outside this verification.
 
 **`ab1083a`** — All 111 tests and the package check passed on macOS under Python 3.11.14, 3.12.13, 3.13.9 and 3.14.7. Ruff passed. All three installed skills validated. In an isolated project, the installed CLI ended an in-flight stand-in process on stop. The late write did not occur. A pre-pause submission was rejected after resume with the original message count intact. The offline example produced a report containing both reviews. This verification used no live providers or hosted runners.
 
